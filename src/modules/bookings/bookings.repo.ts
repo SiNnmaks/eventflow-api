@@ -202,13 +202,13 @@ async function saveIdempotencyRecord(
   transaction: QueryExecutor,
   idempotency: IdempotencyWrite | undefined,
   responseBody: Booking,
-): Promise<void> {
-  if (!idempotency) return;
+): Promise<Booking | null> {
+  if (!idempotency) return null;
   const responseJson = JSON.stringify(responseBody);
   if (responseJson === undefined) {
     throw new TypeError('Idempotency response must be JSON serializable');
   }
-  await transaction`
+  const inserted = await transaction<{ idempotency_key: string }[]>`
     INSERT INTO idempotency_keys (
       idempotency_key, endpoint, request_hash, status_code, response_body
     ) VALUES (
@@ -216,7 +216,15 @@ async function saveIdempotencyRecord(
       ${hashIdempotencyRequest(idempotency.requestBody)},
       ${idempotency.statusCode}, ${responseJson}::jsonb
     )
+    ON CONFLICT (idempotency_key, endpoint) DO NOTHING
+    RETURNING idempotency_key
   `;
+  if (inserted.length > 0) return null;
+
+  const existing = await findIdempotencyRecord(transaction, idempotency);
+  if (!existing)
+    throw new Error('Conflicting idempotency record was not found');
+  return idempotencyResponseBody(existing);
 }
 
 export class PostgresBookingRepository implements BookingsRepository {
@@ -236,13 +244,26 @@ export class PostgresBookingRepository implements BookingsRepository {
         if (existing) return idempotencyResponseBody(existing);
 
         const id = randomUUID();
+        const createdAt = new Date();
+        const candidate: Booking = {
+          ...input,
+          id,
+          createdAt: createdAt.toISOString(),
+        };
+        const replay = await saveIdempotencyRecord(
+          transaction,
+          idempotency,
+          candidate,
+        );
+        if (replay) return replay;
         const [row] = await transaction<BookingRow[]>`
           INSERT INTO bookings (
             id, event_id, venue_id, status, venue_rate_snapshot_cents,
-            discount_percent, total_cents
+            discount_percent, total_cents, created_at
           ) VALUES (
             ${id}, ${input.eventId}, ${input.venueId}, ${input.status},
-            ${input.venueRateSnapshotCents}, ${input.discountPercent}, ${input.totalCents}
+            ${input.venueRateSnapshotCents}, ${input.discountPercent}, ${input.totalCents},
+            ${createdAt}
           )
           RETURNING id, event_id, venue_id, status,
             venue_rate_snapshot_cents, discount_percent, total_cents, created_at
@@ -269,7 +290,6 @@ export class PostgresBookingRepository implements BookingsRepository {
             pricing_type_snapshot: service.pricingTypeSnapshot,
           })),
         );
-        await saveIdempotencyRecord(transaction, idempotency, booking);
         return booking;
       }),
     );
@@ -345,6 +365,22 @@ export class PostgresBookingRepository implements BookingsRepository {
           );
         }
 
+        const serviceRows = await transaction<BookingServiceRow[]>`
+          SELECT booking_id, service_id, unit_price_snapshot_cents,
+            pricing_type_snapshot
+          FROM booking_services WHERE booking_id = ${id}
+        `;
+        const booking = mapBooking(
+          { ...bookingRow, status: 'confirmed' },
+          serviceRows,
+        );
+        const replay = await saveIdempotencyRecord(
+          transaction,
+          idempotency,
+          booking,
+        );
+        if (replay) return replay;
+
         const [confirmedRow] = await transaction<BookingRow[]>`
           UPDATE bookings SET status = 'confirmed' WHERE id = ${id}
           RETURNING id, event_id, venue_id, status, venue_rate_snapshot_cents,
@@ -354,14 +390,6 @@ export class PostgresBookingRepository implements BookingsRepository {
         if (event.status === 'draft') {
           await transaction`UPDATE events SET status = 'planned' WHERE id = ${event.id}`;
         }
-
-        const serviceRows = await transaction<BookingServiceRow[]>`
-          SELECT booking_id, service_id, unit_price_snapshot_cents,
-            pricing_type_snapshot
-          FROM booking_services WHERE booking_id = ${id}
-        `;
-        const booking = mapBooking(confirmedRow, serviceRows);
-        await saveIdempotencyRecord(transaction, idempotency, booking);
         return booking;
       }),
     );

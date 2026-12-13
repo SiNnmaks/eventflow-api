@@ -19,15 +19,16 @@ interface PostgresQueryTrace {
 const queryTrace = tracingChannel<PostgresQueryTrace>('postgres:query');
 const queryCounts = new Map<string, number>();
 let activeLogger: FastifyBaseLogger | undefined;
+const activeClientLoggers = new Map<Sql, FastifyBaseLogger>();
 
-queryTrace.start.subscribe((message: unknown) => {
+function onQueryStart(message: unknown): void {
   const trace = message as PostgresQueryTrace;
   const context = currentRequestContext();
   trace.businessProcessId = context.businessProcessId;
   trace.userId = context.userId;
-});
+}
 
-queryTrace.asyncEnd.subscribe((message: unknown) => {
+function onQueryEnd(message: unknown): void {
   const trace = message as PostgresQueryTrace;
   const logger = activeLogger;
   if (!logger) return;
@@ -45,7 +46,6 @@ queryTrace.asyncEnd.subscribe((message: unknown) => {
     businessProcessId,
     ...(trace.userId ? { userId: trace.userId } : {}),
   };
-
   const durationMs =
     trace.sent === null || trace.complete === null
       ? undefined
@@ -64,7 +64,6 @@ queryTrace.asyncEnd.subscribe((message: unknown) => {
     );
     return;
   }
-
   logger.info(
     {
       ...contextBindings,
@@ -76,19 +75,51 @@ queryTrace.asyncEnd.subscribe((message: unknown) => {
     },
     'PostgreSQL query completed',
   );
-});
+}
+
+function subscribeQueryTrace(): void {
+  queryTrace.start.subscribe(onQueryStart);
+  queryTrace.asyncEnd.subscribe(onQueryEnd);
+}
+
+function unsubscribeQueryTrace(): void {
+  queryTrace.start.unsubscribe(onQueryStart);
+  queryTrace.asyncEnd.unsubscribe(onQueryEnd);
+}
 
 export function createPostgresClient(
   databaseUrl: string,
   logger: FastifyBaseLogger,
 ): Sql {
-  activeLogger = logger;
-  return postgres(databaseUrl, {
+  if (activeClientLoggers.size === 0) subscribeQueryTrace();
+  const sql = postgres(databaseUrl, {
     max: 10,
     idle_timeout: 20,
     connect_timeout: 5,
     debug: true,
   });
+  activeClientLoggers.set(sql, logger);
+  activeLogger = logger;
+  const end = sql.end.bind(sql);
+  let ended = false;
+  Object.defineProperty(sql, 'end', {
+    configurable: true,
+    value: async (...args: Parameters<Sql['end']>) => {
+      try {
+        return await end(...args);
+      } finally {
+        if (!ended) {
+          ended = true;
+          activeClientLoggers.delete(sql);
+          activeLogger = [...activeClientLoggers.values()].pop();
+          if (activeClientLoggers.size === 0) {
+            unsubscribeQueryTrace();
+          }
+        }
+      }
+    },
+  });
+  return sql;
 }
 
 export function getSqlQueryCount(businessProcessId: string): number {

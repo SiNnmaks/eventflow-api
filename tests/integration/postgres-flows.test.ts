@@ -258,6 +258,31 @@ describe('PostgreSQL integration flows', () => {
     expect(counts?.keys).toBe(1);
   });
 
+  it('creates one booking for concurrent requests with the same idempotency key', async () => {
+    const venue = await createVenue();
+    const event = await createEvent();
+    const request = {
+      method: 'POST' as const,
+      url: '/api/v1/bookings',
+      headers: { ...requestHeaders, 'idempotency-key': 'concurrent-booking' },
+      payload: { eventId: event.id, venueId: venue.id, serviceIds: [] },
+    };
+
+    const [first, second] = await Promise.all([
+      app.inject(request),
+      app.inject(request),
+    ]);
+    expect(first.statusCode).toBe(201);
+    expect(second.statusCode).toBe(201);
+    expect(second.json()).toEqual(first.json());
+
+    const [counts] = await testSql`
+      SELECT count(*)::int AS bookings FROM bookings
+      WHERE event_id = ${event.id}
+    `;
+    expect(counts?.bookings).toBe(1);
+  });
+
   it('cascades event cancellation and releases the venue slot', async () => {
     const venue = await createVenue();
     const event = await createEvent();
