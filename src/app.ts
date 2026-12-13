@@ -146,6 +146,20 @@ export async function buildApp(
       });
     }
 
+    if (isDatabaseUnavailable(error)) {
+      request.log.error(
+        { err: error, businessProcessId },
+        'PostgreSQL is unavailable',
+      );
+      return reply.status(503).send({
+        error: {
+          code: 'DATABASE_UNAVAILABLE',
+          message: 'Database is temporarily unavailable',
+          businessProcessId,
+        },
+      });
+    }
+
     const fastifyError = error as FastifyError;
     const statusCode = fastifyError.validation
       ? 400
@@ -197,4 +211,26 @@ function isUuid(value: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
     value,
   );
+}
+
+function isDatabaseUnavailable(error: unknown): boolean {
+  const visited = new Set<unknown>();
+  let current: unknown = error;
+  while (current && typeof current === 'object' && !visited.has(current)) {
+    visited.add(current);
+    const candidate = current as { code?: unknown; cause?: unknown };
+    if (
+      candidate.code === 'ECONNREFUSED' ||
+      candidate.code === 'ENOTFOUND' ||
+      candidate.code === 'ETIMEDOUT' ||
+      candidate.code === 'CONNECTION_ENDED' ||
+      candidate.code === 'CONNECTION_DESTROYED' ||
+      (typeof candidate.code === 'string' &&
+        (candidate.code.startsWith('08') || candidate.code === '57P01'))
+    ) {
+      return true;
+    }
+    current = candidate.cause;
+  }
+  return false;
 }
