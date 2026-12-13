@@ -2,7 +2,7 @@
 
 ## 1. Намір та межі (Scope)
 **EventFlow API** — бекенд-сервіс для планування подій, підбору локацій і формування кошторису послуг підрядників.
-- **У межах (In Scope, Лаб 1):** каркас Fastify-застосунку на TypeScript (ESM, `strict`), вертикальні модулі (`events`, `venues`, `services`, `bookings`), автозавантаження плагінів/роутів, healthcheck-ендпойнт, статичні перевірки (ESLint, Prettier, `tsc`), smoke-тест (Vitest), git-хуки (`husky` + `lint-staged`), документація та ADR.
+- **У межах (In Scope, Лаб 1):** каркас Fastify-застосунку на TypeScript (ESM, `strict`), вертикальні модулі (`events`, `venues`, `services`, `bookings`), динамічний автолоадер (`node:fs/promises`) для `*.plugin.ts` та `*.routes.ts` із версіонованим префіксом `/api/v1/<module>`, валідація `env` при старті, healthcheck-ендпойнт, статичні перевірки (ESLint, Prettier, `tsc`), smoke-тести (Vitest), git-хуки (`husky` + `lint-staged`), документація та ADR.
 - **Поза межами (Out of Scope, v1):** реєстрація/JWT-аутентифікація (ініціатор передається в заголовку `x-user-id`), інтеграція PostgreSQL (запланована на Лаб 2; драйвер `postgres` у Лаб 1 не встановлюється).
 
 ## 2. Модулі та модель даних (ER)
@@ -58,3 +58,21 @@ erDiagram
         int unit_price_snapshot_cents
         string pricing_type_snapshot
     }
+```
+
+## 3. Ключові сценарії оновлення даних
+Усі модульні HTTP-ендпойнти монтуються під версіонованим префіксом `/api/v1/<module>`:
+1. **Створення та підтвердження бронювання (`bookings` → читає `events`, `venues`, `services`):**
+   - Перевірка місткості: `event.expected_guests <= venue.capacity` (інакше `422 Unprocessable Entity`).
+   - Перевірка доступності слоту: відсутність інших `confirmed` бронювань на `venue_id`, що перетинаються з інтервалом `[start_time, end_time)` (інакше `409 Conflict`).
+   - Розрахунок кошторису (у центах/копійках, `integer`): `base = venue.hourly_rate * duration_hours + sum(fixed ? price : price * duration_hours)`.
+   - Якщо унікальних послуг `>= 3`, застосовується знижка 10%: `total = Math.round(base * 0.9)`.
+   - Фіксація цін у полях `*_snapshot_*`, переведення статусу `Booking` у `confirmed`, а `Event` — у `planned`.
+2. **Зміна статусу події (`events`):** послідовні переходи `draft` → `planned` → `active` → `completed` або скасування (`cancelled`) із вивільненням слоту бронювання.
+
+## 4. Критерії прийняття (Acceptance Criteria)
+1. **Структура та автолоадер:** папки відповідають `ARCHITECTURE.md`; `src/app.ts` не містить статичних імпортів модулів, а динамічно сканує `src/modules/<name>/` (підтримуючи `*.plugin.ts` і `*.routes.ts` із префіксом `/api/v1/<name>`, як у `src/`, так і в скомпільованому `dist/`).
+2. **Конфігурація та безпека залежностей:** `buildApp(config)` приймає валідований конфіг із `src/shared/config/env.ts`; у `.npmrc` зафіксовано `ignore-scripts=true`; у `package.json` немає невикористаних бібліотек (`postgres`, `axios` тощо).
+3. **Конвеєр якості:** `npm run check` (форматування, лінтер, typecheck, smoke-тести, збірка) проходить із кодом `0`.
+4. **Git-хуки:** скрипт `npm run hooks:install` налаштовує `core.hooksPath=.husky/_`; спроба закомітити код із помилкою лінтера або невідформатований файл блокується pre-commit хуком.
+5. **Працездатність:** сервер стартує та відповідає `200 OK` на `GET /health` із відсортованим списком завантажених модулів (`["bookings", "events", "services", "venues"]`), а модульні маршрути доступні за префіксом `/api/v1/<module>`.
