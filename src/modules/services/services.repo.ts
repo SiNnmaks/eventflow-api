@@ -103,7 +103,16 @@ export class PostgresServiceRepository implements ServicesRepository {
       SELECT id, name, category, price_type, price_cents, created_at
       FROM services WHERE id = ANY(${ids}::uuid[])
     `;
-    return rows.map((row) => mapService(row as unknown as ServiceRow));
+    const servicesById = new Map(
+      rows.map((row) => {
+        const service = mapService(row as unknown as ServiceRow);
+        return [service.id, service] as const;
+      }),
+    );
+    return ids.flatMap((id) => {
+      const service = servicesById.get(id);
+      return service ? [service] : [];
+    });
   }
 
   async list(): Promise<ServiceItem[]> {

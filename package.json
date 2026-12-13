@@ -16,6 +16,7 @@
     "format:check": "prettier --check .",
     "typecheck": "tsc --noEmit",
     "test:smoke": "vitest run",
+    "test:integration": "vitest run --config vitest.integration.config.ts tests/integration",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm run test:smoke && npm run build",
     "db:migrate": "tsx src/shared/db/migrate.ts",
     "hooks:install": "husky",

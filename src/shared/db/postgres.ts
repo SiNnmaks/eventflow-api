@@ -11,6 +11,8 @@ interface PostgresQueryTrace {
   count: number | null;
   sent: number | null;
   complete: number | null;
+  businessProcessId?: string;
+  userId?: string;
   error?: Error;
 }
 
@@ -18,10 +20,31 @@ const queryTrace = tracingChannel<PostgresQueryTrace>('postgres:query');
 const queryCounts = new Map<string, number>();
 let activeLogger: FastifyBaseLogger | undefined;
 
+queryTrace.start.subscribe((message: unknown) => {
+  const trace = message as PostgresQueryTrace;
+  const context = currentRequestContext();
+  trace.businessProcessId = context.businessProcessId;
+  trace.userId = context.userId;
+});
+
 queryTrace.asyncEnd.subscribe((message: unknown) => {
   const trace = message as PostgresQueryTrace;
   const logger = activeLogger;
   if (!logger) return;
+
+  const businessProcessId = trace.businessProcessId ?? 'system';
+  queryCounts.set(
+    businessProcessId,
+    (queryCounts.get(businessProcessId) ?? 0) + 1,
+  );
+  if (queryCounts.size > 10_000) {
+    const oldestProcessId = queryCounts.keys().next().value;
+    if (oldestProcessId) queryCounts.delete(oldestProcessId);
+  }
+  const contextBindings = {
+    businessProcessId,
+    ...(trace.userId ? { userId: trace.userId } : {}),
+  };
 
   const durationMs =
     trace.sent === null || trace.complete === null
@@ -30,6 +53,7 @@ queryTrace.asyncEnd.subscribe((message: unknown) => {
   if (trace.error) {
     logger.error(
       {
+        ...contextBindings,
         sql: trace.query,
         parameters: trace.parameters,
         durationMs,
@@ -43,6 +67,7 @@ queryTrace.asyncEnd.subscribe((message: unknown) => {
 
   logger.info(
     {
+      ...contextBindings,
       sql: trace.query,
       parameters: trace.parameters,
       command: trace.command,
@@ -62,21 +87,7 @@ export function createPostgresClient(
     max: 10,
     idle_timeout: 20,
     connect_timeout: 5,
-    debug(connection, query, parameters, types) {
-      const businessProcessId = currentRequestContext().businessProcessId;
-      queryCounts.set(
-        businessProcessId,
-        (queryCounts.get(businessProcessId) ?? 0) + 1,
-      );
-      if (queryCounts.size > 10_000) {
-        const oldestProcessId = queryCounts.keys().next().value;
-        if (oldestProcessId) queryCounts.delete(oldestProcessId);
-      }
-      logger.info(
-        { connection, sql: query, parameters, parameterTypes: types },
-        'PostgreSQL query started',
-      );
-    },
+    debug: true,
   });
 }
 
