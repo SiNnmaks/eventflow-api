@@ -9,6 +9,9 @@
 # 1. Встановлення залежностей (з урахуванням ignore-scripts=true у .npmrc)
 npm ci
 
+# 2. Активація git-хуків (обов'язково, оскільки ignore-scripts=true блокує lifecycle-скрипти)
+npm run hooks:install
+
 # 2. Підготовка змінних середовища
 cp .env.example .env
 

@@ -36,3 +36,4 @@
 - **Git Hooks (Husky):**
   - `pre-commit`: запускає `npx lint-staged` (форматування та лінтинг змінених файлів).
   - `pre-push`: запускає `npm run check` (повна перевірка перед відправкою в GitHub).
+  - **Активація хуків при `ignore-scripts=true`:** оскільки `.npmrc` блокує автоматичний `prepare`-скрипт під час `npm ci`, розробник після клонування виконує `npm run hooks:install` (викликає `husky` та встановлює `git config core.hooksPath`).
