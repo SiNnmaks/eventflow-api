@@ -17,6 +17,7 @@
     "typecheck": "tsc --noEmit",
     "test:smoke": "vitest run",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm run test:smoke && npm run build",
+    "db:migrate": "tsx src/shared/db/migrate.ts",
     "hooks:install": "husky",
     "prepare": "husky"
   },
@@ -30,7 +31,8 @@
     ]
   },
   "dependencies": {
-    "fastify": "^5.12.9"
+    "fastify": "^5.12.9",
+    "postgres": "^4.3.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
