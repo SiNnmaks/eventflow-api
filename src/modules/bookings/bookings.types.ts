@@ -18,4 +18,11 @@ export interface Booking {
   discountPercent: number;
   totalCents: MoneyCents;
   services: BookingServiceSnapshot[];
+  createdAt: string;
+}
+
+export interface CreateBookingInput {
+  eventId: UUID;
+  venueId: UUID;
+  serviceIds: UUID[];
 }

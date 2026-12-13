@@ -1,12 +1,22 @@
 import { readdir } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import Fastify from 'fastify';
-import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
+import type {
+  FastifyError,
+  FastifyInstance,
+  FastifyPluginAsync,
+  HookHandlerDoneFunction,
+} from 'fastify';
 import type { AppConfig } from './shared/config/env.js';
 import { loadEnv } from './shared/config/env.js';
+import { requestContext } from './shared/context/request-context.js';
+import { createContainer } from './shared/di/container.js';
+import type { RepositorySet } from './shared/di/container.js';
 import { AppError } from './shared/errors/app-error.js';
 import { loggerOptions } from './shared/logger/logger.js';
+import type { LogStream } from './shared/logger/logger.js';
 
 type PluginModule = Record<string, unknown>;
 
@@ -88,27 +98,144 @@ async function loadModules(app: FastifyInstance): Promise<string[]> {
 
 export async function buildApp(
   config: AppConfig = loadEnv(),
+  repositories: Partial<RepositorySet> = {},
+  logStream?: LogStream,
 ): Promise<FastifyInstance> {
-  const app = Fastify({ logger: loggerOptions(config.LOG_LEVEL) });
+  const app = Fastify({ logger: loggerOptions(config.LOG_LEVEL, logStream) });
+  const container = createContainer(app.log, config, repositories);
+  app.decorate('container', container);
+  app.decorate('services', container.services);
+  if (container.sql) {
+    app.addHook('onClose', async () => {
+      await container.sql?.end();
+    });
+  }
+
+  app.addHook('onRequest', (request, reply, done: HookHandlerDoneFunction) => {
+    const processIdHeader = request.headers['x-business-process-id'];
+    const userIdHeader = request.headers['x-user-id'];
+    const businessProcessId = Array.isArray(processIdHeader)
+      ? processIdHeader[0]
+      : processIdHeader;
+    const userId = Array.isArray(userIdHeader) ? userIdHeader[0] : userIdHeader;
+    const context = {
+      businessProcessId: businessProcessId || randomUUID(),
+      ...(userId ? { userId } : {}),
+    };
+
+    requestContext.run(context, () => {
+      reply.header('x-business-process-id', context.businessProcessId);
+      if (
+        (request.method === 'POST' || request.method === 'PATCH') &&
+        request.url.startsWith('/api/v1/') &&
+        (!userId || !isUuid(userId))
+      ) {
+        done(
+          AppError.badRequest(
+            'A valid x-user-id UUID header is required for write requests',
+            'MISSING_USER_ID',
+          ),
+        );
+        return;
+      }
+      done();
+    });
+  });
 
   app.setErrorHandler((error, request, reply) => {
+    const businessProcessId =
+      requestContext.getStore()?.businessProcessId ?? 'system';
     if (error instanceof AppError) {
       return reply.status(error.statusCode).send({
-        error: { code: error.code, message: error.message },
+        error: { code: error.code, message: error.message, businessProcessId },
       });
     }
 
-    request.log.error({ err: error }, 'Unhandled request error');
-    return reply.status(500).send({
+    if (isDatabaseUnavailable(error)) {
+      request.log.error(
+        { err: error, businessProcessId },
+        'PostgreSQL is unavailable',
+      );
+      return reply.status(503).send({
+        error: {
+          code: 'DATABASE_UNAVAILABLE',
+          message: 'Database is temporarily unavailable',
+          businessProcessId,
+        },
+      });
+    }
+
+    const fastifyError = error as FastifyError;
+    const statusCode = fastifyError.validation
+      ? 400
+      : typeof fastifyError.statusCode === 'number' &&
+          fastifyError.statusCode >= 400 &&
+          fastifyError.statusCode <= 599
+        ? fastifyError.statusCode
+        : 500;
+    const code =
+      statusCode === 400
+        ? 'VALIDATION_ERROR'
+        : statusCode === 404
+          ? 'ENTITY_NOT_FOUND'
+          : statusCode === 503
+            ? 'DATABASE_UNAVAILABLE'
+            : 'INTERNAL_SERVER_ERROR';
+    if (statusCode >= 500)
+      request.log.error({ err: error }, 'Unhandled request error');
+    return reply.status(statusCode).send({
       error: {
-        code: 'INTERNAL_SERVER_ERROR',
-        message: 'An unexpected error occurred',
+        code,
+        message:
+          statusCode < 500
+            ? fastifyError.message
+            : 'An unexpected error occurred',
+        businessProcessId,
       },
     });
   });
+
+  app.setNotFoundHandler((request, reply) =>
+    reply.status(404).send({
+      error: {
+        code: 'ENTITY_NOT_FOUND',
+        message: 'Route was not found',
+        businessProcessId:
+          requestContext.getStore()?.businessProcessId ?? 'system',
+      },
+    }),
+  );
 
   const loadedModules = await loadModules(app);
   app.get('/health', async () => ({ status: 'ok', modules: loadedModules }));
 
   return app;
+}
+
+function isUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+    value,
+  );
+}
+
+function isDatabaseUnavailable(error: unknown): boolean {
+  const visited = new Set<unknown>();
+  let current: unknown = error;
+  while (current && typeof current === 'object' && !visited.has(current)) {
+    visited.add(current);
+    const candidate = current as { code?: unknown; cause?: unknown };
+    if (
+      candidate.code === 'ECONNREFUSED' ||
+      candidate.code === 'ENOTFOUND' ||
+      candidate.code === 'ETIMEDOUT' ||
+      candidate.code === 'CONNECTION_ENDED' ||
+      candidate.code === 'CONNECTION_DESTROYED' ||
+      (typeof candidate.code === 'string' &&
+        (candidate.code.startsWith('08') || candidate.code === '57P01'))
+    ) {
+      return true;
+    }
+    current = candidate.cause;
+  }
+  return false;
 }

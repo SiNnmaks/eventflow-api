@@ -1,78 +1,36 @@
-# EventFlow API — Специфікація Завдання 1 (Фундамент і структура)
+# EventFlow API — Специфікація Завдання 2 (Прототип → PostgreSQL)
 
-## 1. Намір та межі (Scope)
-**EventFlow API** — бекенд-сервіс для планування подій, підбору локацій і формування кошторису послуг підрядників.
-- **У межах (In Scope, Лаб 1):** каркас Fastify-застосунку на TypeScript (ESM, `strict`), вертикальні модулі (`events`, `venues`, `services`, `bookings`), динамічний автолоадер (`node:fs/promises`) для `*.plugin.ts` та `*.routes.ts` із версіонованим префіксом `/api/v1/<module>`, валідація `env` при старті, healthcheck-ендпойнт, статичні перевірки (ESLint, Prettier, `tsc`), smoke-тести (Vitest), git-хуки (`husky` + `lint-staged`), документація та ADR.
-- **Поза межами (Out of Scope, v1):** реєстрація/JWT-аутентифікація (ініціатор передається в заголовку `x-user-id`), інтеграція PostgreSQL (запланована на Лаб 2; драйвер `postgres` у Лаб 1 не встановлюється).
+## 1. Намір, етапи та рівні зберігання даних
+Реалізувати повний цикл бізнес-операцій **EventFlow API** у два етапи без зміни HTTP-контракту:
+- **Етап 2.1 (Прототип):** реалізація всіх ендпойнтів на in-memory сховищах (`Map` у `*.repo.ts`), включно з валідацією, бізнес-правилами, ідемпотентністю та трасуванням `businessProcessId`.
+- **Етап 2.2 (БД):** заміна in-memory репозиторіїв на PostgreSQL (`postgres.js`, порт `5439` у Docker) із транзакціями, ретраями та fail-fast стартом.
+- **Рівні даних (Тема 6):** персистентна OLTP-БД (PostgreSQL) — єдине джерело правди. Кешування доступності локацій не використовується через критичність застарілих даних (ризик overbooking); черги, OLAP та cold-архів — Out of Scope для v1.
 
-## 2. Модулі та модель даних (ER)
-Система складається з 4 доменних модулів у `src/modules/` та спільного ядра `src/shared/`:
-- `venues` — управління локаціями, місткістю та погодинними ставками.
-- `services` — каталог послуг підрядників (`fixed` або `hourly` тарифікація).
-- `events` — життєвий цикл подій (`draft` → `planned` → `active` → `completed` / `cancelled`).
-- `bookings` — транзакційне бронювання локації та пакету послуг під подію.
+## 2. HTTP API та сценарії поведінки
+Для всіх `POST` та `PATCH` обов'язковий заголовок `x-user-id` (UUID, інакше `400`). Кожен запит отримує `businessProcessId` (UUID), що пишеться в усі логи (HTTP → сервіс → SQL).
+- `POST /api/v1/venues`, `GET /api/v1/venues` — створення та список локацій (`capacity > 0`, `hourlyRateCents >= 0`).
+- `POST /api/v1/services`, `GET /api/v1/services` — створення та список послуг (`priceType: 'fixed' | 'hourly'`, `priceCents >= 0`).
+- `POST /api/v1/events`, `GET /api/v1/events` — створення (`endTime > startTime`, `expectedGuests > 0`, статус `draft`) та список подій.
+- `PATCH /api/v1/events/:id/status` — переходи `draft → planned → active → completed` або `→ cancelled` (невалідний перехід → `422`). Перехід у `cancelled` автоматично переводить активне `confirmed`/`pending` бронювання події у `cancelled`.
+- `POST /api/v1/bookings` (підтримує `Idempotency-Key`) — створення бронювання в статусі `pending` із фіксацією snapshot-цін та розрахунком кошторису: `base = venueRate * hours + sum(fixed ? price : price * hours)`; при `>= 3` унікальних послугах — знижка `10%` (`Math.round(base * 0.9)`). Перевищення `expectedGuests > venue.capacity` → `422`.
+- `POST /api/v1/bookings/:id/confirm` (підтримує `Idempotency-Key`) — транзакційне підтвердження: блокування локації (`FOR UPDATE`), перевірка активності локації (`is_active`), перевірка відсутності перетину інтервалів `[start_time, end_time)` серед `confirmed` бронювань цієї локації (інакше `409 Conflict`), переведення `booking → confirmed` та `event → planned`.
+- `POST /api/v1/bookings/:id/cancel` — скасування бронювання (`cancelled`).
+- `GET /api/v1/bookings` — список бронювань із вкладеним масивом `services` (вибірка без N+1).
 
-```mermaid
-erDiagram
-    VENUES ||--o{ BOOKINGS : "hosts"
-    EVENTS ||--o{ BOOKINGS : "has"
-    BOOKINGS ||--|{ BOOKING_SERVICES : "includes"
-    SERVICES ||--o{ BOOKING_SERVICES : "referenced_in"
+## 3. Схема БД PostgreSQL та ключові запити
+Таблиці: `venues`, `services`, `events`, `bookings`, `booking_services (PK: booking_id, service_id)`, `idempotency_keys (PK: idempotency_key, endpoint)`.
+- **Fail-fast старт:** `SELECT now();` під час ініціалізації пулу.
+- **Перевірка локації та overbooking у транзакції:**
+  ```sql
+  SELECT id, capacity, is_active FROM venues WHERE id = $1 FOR UPDATE;
+  -- Якщо is_active = false -> 422 VENUE_INACTIVE
+  SELECT 1 FROM bookings b JOIN events e ON e.id = b.event_id
+  WHERE b.venue_id = $1 AND b.status = 'confirmed' AND b.id <> $2
+    AND e.start_time < $4 AND e.end_time > $3 LIMIT 1;
+  ```
+- **Конкурентна ідемпотентність:** вставка ключа через `INSERT INTO idempotency_keys (...) VALUES (...) ON CONFLICT (idempotency_key, endpoint) DO NOTHING`; за конфлікту — повторний `SELECT` і перевірка збігу `request_hash`.
+- **Вибірка списку бронювань без N+1:** один запит `bookings` + один батч-запит `SELECT * FROM booking_services WHERE booking_id = ANY($1)`.
 
-    VENUES {
-        uuid id PK
-        string name
-        int capacity
-        int hourly_rate_cents
-        boolean is_active
-    }
-    EVENTS {
-        uuid id PK
-        uuid organizer_id
-        string title
-        timestamp start_time
-        timestamp end_time
-        int expected_guests
-        int budget_cents
-        string status
-    }
-    SERVICES {
-        uuid id PK
-        string name
-        string category
-        string price_type "fixed | hourly"
-        int price_cents
-    }
-    BOOKINGS {
-        uuid id PK
-        uuid event_id FK
-        uuid venue_id FK
-        string status "pending | confirmed | cancelled"
-        int venue_rate_snapshot_cents
-        int discount_percent
-        int total_cents
-    }
-    BOOKING_SERVICES {
-        uuid booking_id PK,FK
-        uuid service_id PK,FK
-        int unit_price_snapshot_cents
-        string pricing_type_snapshot
-    }
-```
-
-## 3. Ключові сценарії оновлення даних
-Усі модульні HTTP-ендпойнти монтуються під версіонованим префіксом `/api/v1/<module>`:
-1. **Створення та підтвердження бронювання (`bookings` → читає `events`, `venues`, `services`):**
-   - Перевірка місткості: `event.expected_guests <= venue.capacity` (інакше `422 Unprocessable Entity`).
-   - Перевірка доступності слоту: відсутність інших `confirmed` бронювань на `venue_id`, що перетинаються з інтервалом `[start_time, end_time)` (інакше `409 Conflict`).
-   - Розрахунок кошторису (у центах/копійках, `integer`): `base = venue.hourly_rate * duration_hours + sum(fixed ? price : price * duration_hours)`.
-   - Якщо унікальних послуг `>= 3`, застосовується знижка 10%: `total = Math.round(base * 0.9)`.
-   - Фіксація цін у полях `*_snapshot_*`, переведення статусу `Booking` у `confirmed`, а `Event` — у `planned`.
-2. **Зміна статусу події (`events`):** послідовні переходи `draft` → `planned` → `active` → `completed` або скасування (`cancelled`) із вивільненням слоту бронювання.
-
-## 4. Критерії прийняття (Acceptance Criteria)
-1. **Структура та автолоадер:** папки відповідають `ARCHITECTURE.md`; `src/app.ts` не містить статичних імпортів модулів, а динамічно сканує `src/modules/<name>/` (підтримуючи `*.plugin.ts` і `*.routes.ts` із префіксом `/api/v1/<name>`, як у `src/`, так і в скомпільованому `dist/`).
-2. **Конфігурація та безпека залежностей:** `buildApp(config)` приймає валідований конфіг із `src/shared/config/env.ts`; у `.npmrc` зафіксовано `ignore-scripts=true`; у `package.json` немає невикористаних бібліотек (`postgres`, `axios` тощо).
-3. **Конвеєр якості:** `npm run check` (форматування, лінтер, typecheck, smoke-тести, збірка) проходить із кодом `0`.
-4. **Git-хуки:** скрипт `npm run hooks:install` налаштовує `core.hooksPath=.husky/_`; спроба закомітити код із помилкою лінтера або невідформатований файл блокується pre-commit хуком.
-5. **Працездатність:** сервер стартує та відповідає `200 OK` на `GET /health` із відсортованим списком завантажених модулів (`["bookings", "events", "services", "venues"]`), а модульні маршрути доступні за префіксом `/api/v1/<module>`.
+## 4. Сценарії помилок та критерії прийняття (Acceptance Criteria)
+- **Сценарії помилок (єдиний глобальний `setErrorHandler`):** `400` (невалідний вхід / відсутній `x-user-id`), `404` (сутність не знайдена), `409` (зайнятий слот локації), `422` (перевищена місткість, неактивна локація `VENUE_INACTIVE`, невалідний перехід статусу, конфлікт `Idempotency-Key` з іншим payload), `503` (недоступність БД `ECONNREFUSED`/`57P01`). При `40001`/`40P01` — до 2 ретраїв транзакції.
+- **Критерії прийняття:** (1) Етап 2.1 працює через HTTP API на статиці й закомічений окремо; (2) Етап 2.2 працює на PostgreSQL (порт `5439`) із конкурентно-безпечним `Idempotency-Key`; (3) SQL лише в `*.repo.ts`; (4) кожен лог включно з SQL-запитом і його результатом містить `businessProcessId`; (5) `npm run check` та `npm run test:integration` зелені; (6) аудит N+1, збоїв і розбіжностей зафіксовано в `DEFENSE-task2.md` із посиланням у `README.md`.

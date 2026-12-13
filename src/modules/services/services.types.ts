@@ -8,4 +8,7 @@ export interface ServiceItem {
   category: string;
   priceType: ServicePriceType;
   priceCents: MoneyCents;
+  createdAt: string;
 }
+
+export type CreateServiceInput = Omit<ServiceItem, 'id' | 'createdAt'>;

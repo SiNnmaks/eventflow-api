@@ -12,4 +12,10 @@ export interface EventEntity {
   expectedGuests: number;
   budgetCents: MoneyCents;
   status: EventStatus;
+  createdAt: string;
 }
+
+export type CreateEventInput = Omit<
+  EventEntity,
+  'id' | 'organizerId' | 'status' | 'createdAt'
+>;
