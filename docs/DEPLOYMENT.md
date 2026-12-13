@@ -17,3 +17,9 @@ cp .env.example .env
 
 # 3. Запуск у режимі розробки (hot-reload)
 npm run dev
+## 4. Режими запуску (Прототип vs PostgreSQL)
+- **Режим прототипу (in-memory, без БД):** `STORAGE_MODE=memory npm run dev`
+- **Режим PostgreSQL (ізольований порт 5439):**
+  ```bash
+  docker compose up -d
+  STORAGE_MODE=postgres DATABASE_URL=postgres://eventflow:eventflow@localhost:5439/eventflow npm run dev
