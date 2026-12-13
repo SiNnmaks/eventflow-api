@@ -6,4 +6,9 @@ export interface Venue {
   capacity: number;
   hourlyRateCents: MoneyCents;
   isActive: boolean;
+  createdAt: string;
 }
+
+export type CreateVenueInput = Omit<Venue, 'id' | 'createdAt' | 'isActive'> & {
+  isActive?: boolean;
+};

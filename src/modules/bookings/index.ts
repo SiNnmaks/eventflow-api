@@ -5,3 +5,5 @@ export type {
   BookingStatus,
 } from './bookings.types.js';
 export { BookingsService } from './bookings.service.js';
+export { InMemoryBookingsRepository } from './bookings.repo.js';
+export type { BookingsRepository } from './bookings.repo.js';
