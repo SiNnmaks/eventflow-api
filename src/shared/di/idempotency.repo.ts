@@ -10,6 +10,13 @@ export interface IdempotencyRecord {
   responseBody: unknown;
 }
 
+export interface IdempotencyWrite {
+  idempotencyKey: string;
+  endpoint: string;
+  requestBody: unknown;
+  statusCode: number;
+}
+
 export interface IdempotencyRepository {
   find(key: string, endpoint: string): Promise<IdempotencyRecord | null>;
   save(

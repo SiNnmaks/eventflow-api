@@ -102,9 +102,14 @@ export async function buildApp(
   logStream?: LogStream,
 ): Promise<FastifyInstance> {
   const app = Fastify({ logger: loggerOptions(config.LOG_LEVEL, logStream) });
-  const container = createContainer(app.log, repositories);
+  const container = createContainer(app.log, config, repositories);
   app.decorate('container', container);
   app.decorate('services', container.services);
+  if (container.sql) {
+    app.addHook('onClose', async () => {
+      await container.sql?.end();
+    });
+  }
 
   app.addHook('onRequest', (request, reply, done: HookHandlerDoneFunction) => {
     const processIdHeader = request.headers['x-business-process-id'];

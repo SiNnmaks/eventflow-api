@@ -1,5 +1,8 @@
 import { AppError } from '../../shared/errors/app-error.js';
-import type { IdempotencyRepository } from '../../shared/di/idempotency.repo.js';
+import type {
+  IdempotencyRepository,
+  IdempotencyWrite,
+} from '../../shared/di/idempotency.repo.js';
 import { hashIdempotencyRequest } from '../../shared/di/idempotency.repo.js';
 import type { EventsRepository } from '../events/index.js';
 import type { ServicesRepository } from '../services/index.js';
@@ -40,22 +43,15 @@ export class BookingsService {
     return { statusCode: record.statusCode, body: record.responseBody as T };
   }
 
-  private async saveIdempotent<T>(
+  private idempotencyWrite(
     key: string | undefined,
     endpoint: string,
     requestBody: unknown,
-    result: IdempotentResult<T>,
-  ): Promise<IdempotentResult<T>> {
-    if (key) {
-      await this.dependencies.idempotency.save(
-        key,
-        endpoint,
-        requestBody,
-        result.statusCode,
-        result.body,
-      );
-    }
-    return result;
+    statusCode: number,
+  ): IdempotencyWrite | undefined {
+    return key
+      ? { idempotencyKey: key, endpoint, requestBody, statusCode }
+      : undefined;
   }
 
   async create(
@@ -118,24 +114,24 @@ export class BookingsService {
     const totalCents = discountPercent
       ? Math.round(baseCents * 0.9)
       : baseCents;
-    const booking = await this.dependencies.bookings.create({
-      eventId: event.id,
-      venueId: venue.id,
-      status: 'pending',
-      venueRateSnapshotCents: venue.hourlyRateCents,
-      discountPercent,
-      totalCents,
-      services: services.map((service) => ({
-        serviceId: service.id,
-        unitPriceSnapshotCents: service.priceCents,
-        pricingTypeSnapshot: service.priceType,
-      })),
-    });
+    const booking = await this.dependencies.bookings.create(
+      {
+        eventId: event.id,
+        venueId: venue.id,
+        status: 'pending',
+        venueRateSnapshotCents: venue.hourlyRateCents,
+        discountPercent,
+        totalCents,
+        services: services.map((service) => ({
+          serviceId: service.id,
+          unitPriceSnapshotCents: service.priceCents,
+          pricingTypeSnapshot: service.priceType,
+        })),
+      },
+      this.idempotencyWrite(idempotencyKey, endpoint, requestBody, 201),
+    );
 
-    return this.saveIdempotent(idempotencyKey, endpoint, requestBody, {
-      statusCode: 201,
-      body: booking,
-    });
+    return { statusCode: 201, body: booking };
   }
 
   async confirm(
@@ -197,19 +193,12 @@ export class BookingsService {
       }
     }
 
-    const confirmed = await this.dependencies.bookings.updateStatus(
+    const confirmed = await this.dependencies.bookings.confirm(
       id,
-      'confirmed',
+      this.idempotencyWrite(idempotencyKey, endpoint, requestBody, 200),
     );
     if (!confirmed) throw AppError.notFound(`Booking ${id} was not found`);
-    if (event.status === 'draft') {
-      await this.dependencies.events.updateStatus(event.id, 'planned');
-    }
-
-    return this.saveIdempotent(idempotencyKey, endpoint, requestBody, {
-      statusCode: 200,
-      body: confirmed,
-    });
+    return { statusCode: 200, body: confirmed };
   }
 
   async cancel(id: string): Promise<Booking> {
