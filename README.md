@@ -70,3 +70,15 @@ npm start
 
 Configuration is read from `NODE_ENV`, `HOST`, `PORT`, `LOG_LEVEL`,
 `STORAGE_MODE`, and `DATABASE_URL`.
+
+## Тестування та верифікація (Завдання 3)
+
+- **Повний прогін (Docker PostgreSQL 17 + міграції + unit + integration + E2E):** `make test` або `npm test`
+- **Покриття гілок доменної логіки (`@vitest/coverage-v8`):** `npm run test:coverage`
+- **Мутаційне тестування (`Stryker`):** `make mutation` або `npm run test:mutation`
+
+## Звіти захисту (DEFENSE)
+
+- [DEFENSE.md](./DEFENSE.md) — Завдання 1 (Постановка задачі та архітектура)
+- [DEFENSE-task2.md](./DEFENSE-task2.md) — Завдання 2 (Прототип → PostgreSQL)
+- [DEFENSE-task3.md](./DEFENSE-task3.md) — Завдання 3 (Тестування і верифікація)

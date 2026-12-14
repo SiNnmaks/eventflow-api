@@ -137,11 +137,30 @@ describe('EventFlow HTTP E2E', () => {
       },
     );
     expect(confirm.status, await confirm.clone().text()).toBe(200);
-    const [confirmedRows] =
-      await sql`SELECT status FROM bookings WHERE id = ${createdBody.id}`;
+    const [confirmedRows] = await sql<
+      Array<{
+        status: string;
+        venue_rate_snapshot_cents: number;
+        discount_percent: number;
+        total_cents: number;
+      }>
+    >`
+      SELECT status, venue_rate_snapshot_cents, discount_percent, total_cents
+      FROM bookings
+      WHERE id = ${createdBody.id}
+    `;
+    const serviceSnapshots = await sql<Array<{ service_id: string }>>`
+      SELECT service_id FROM booking_services WHERE booking_id = ${createdBody.id}
+    `;
     const [plannedRows] =
       await sql`SELECT status FROM events WHERE id = ${event.id}`;
-    expect(confirmedRows?.status).toBe('confirmed');
+    expect(confirmedRows).toMatchObject({
+      status: 'confirmed',
+      venue_rate_snapshot_cents: 1000,
+      discount_percent: 10,
+      total_cents: 2070,
+    });
+    expect(serviceSnapshots).toHaveLength(3);
     expect(plannedRows?.status).toBe('planned');
 
     const overlapResponse = await request('/api/v1/events', {
