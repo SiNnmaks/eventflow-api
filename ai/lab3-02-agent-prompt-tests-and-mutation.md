@@ -78,3 +78,5 @@
 2. Результат подвійного прогону `make test && make test`
 3. Звіт покриття гілок (`npm run test:coverage`)
 4. Повний консольний звіт Stryker (`npm run test:mutation`) із переліком усіх вижилих мутантів (файл, рядок, мутатор, оригінальний код → мутований код), щоб ми могли класифікувати кожного мутанта, провести аудит топ-3 слабких тестів та підсилити їх!
+
+4. Економія контексту (Scope): НЕ перебирай і НЕ читай директорії `node_modules/`, `dist/`, `.git/`, старі файли в `ai/lab1-*`, `ai/lab2-*`, `adr/0001..0004` та `DEFENSE*.md`. Читай лише релевантні для завдання файли (`spec.md`, `adr/0005-testing-and-mutation-strategy.md`, `package.json`, `src/app.ts`, `src/shared/errors/app-error.ts`, `src/shared/db/postgres.ts` та модулі `src/modules/bookings/*`, `src/modules/events/*`).
