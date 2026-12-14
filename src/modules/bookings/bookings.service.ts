@@ -9,6 +9,11 @@ import type { ServicesRepository } from '../services/index.js';
 import type { VenueRepository } from '../venues/index.js';
 import type { BookingsRepository } from './index.js';
 import type { Booking, CreateBookingInput } from './bookings.types.js';
+import {
+  calculateBookingPrice,
+  calculateDurationHours,
+  isVenueAvailable,
+} from './booking-pricing.js';
 
 export interface IdempotentResult<T> {
   statusCode: number;
@@ -82,7 +87,9 @@ export class BookingsService {
     if (!venue.isActive) {
       throw AppError.unprocessable('Venue is not active', 'VENUE_INACTIVE');
     }
-    if (event.expectedGuests > venue.capacity) {
+    if (
+      !isVenueAvailable(event.expectedGuests, venue.capacity, venue.isActive)
+    ) {
       throw AppError.unprocessable(
         'Expected guests exceed venue capacity',
         'CAPACITY_EXCEEDED',
@@ -98,31 +105,29 @@ export class BookingsService {
       throw AppError.notFound(`Service ${missingId ?? ''} was not found`);
     }
 
-    const durationHours =
-      (Date.parse(event.endTime) - Date.parse(event.startTime)) / 3_600_000;
-    const venueCost = Math.round(venue.hourlyRateCents * durationHours);
-    const serviceCost = services.reduce(
-      (sum, service) =>
-        sum +
-        (service.priceType === 'fixed'
-          ? service.priceCents
-          : Math.round(service.priceCents * durationHours)),
-      0,
-    );
-    const baseCents = venueCost + serviceCost;
-    const discountPercent = services.length >= 3 ? 10 : 0;
-    const totalCents = discountPercent
-      ? Math.round(baseCents * 0.9)
-      : baseCents;
+    let durationHours: number;
+    try {
+      durationHours = calculateDurationHours(event.startTime, event.endTime);
+    } catch {
+      throw AppError.unprocessable(
+        'Event endTime must be later than startTime',
+        'INVALID_TIME_RANGE',
+      );
+    }
+    const pricing = calculateBookingPrice({
+      venueHourlyRateCents: venue.hourlyRateCents,
+      durationHours,
+      services,
+    });
     const booking = await this.dependencies.bookings.create(
       {
         eventId: event.id,
         venueId: venue.id,
         status: 'pending',
         venueRateSnapshotCents: venue.hourlyRateCents,
-        discountPercent,
-        totalCents,
-        services: services.map((service) => ({
+        discountPercent: pricing.discountPercent,
+        totalCents: pricing.totalCents,
+        services: pricing.uniqueServices.map((service) => ({
           serviceId: service.id,
           unitPriceSnapshotCents: service.priceCents,
           pricingTypeSnapshot: service.priceType,

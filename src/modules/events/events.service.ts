@@ -3,14 +3,10 @@ import { AppError } from '../../shared/errors/app-error.js';
 import type { BookingsRepository } from '../bookings/index.js';
 import type { EventsRepository } from './events.repo.js';
 import type { CreateEventInput, EventStatus } from './events.types.js';
-
-const allowedTransitions: Record<EventStatus, EventStatus[]> = {
-  draft: ['planned', 'cancelled'],
-  planned: ['active', 'cancelled'],
-  active: ['completed', 'cancelled'],
-  completed: [],
-  cancelled: [],
-};
+import {
+  canTransitionEventStatus,
+  validateEventDates,
+} from './event-status.js';
 
 export class EventsService {
   constructor(
@@ -26,9 +22,20 @@ export class EventsService {
         'MISSING_USER_ID',
       );
     }
-    if (Date.parse(input.endTime) <= Date.parse(input.startTime)) {
+    const dates = validateEventDates(
+      input.startTime,
+      input.endTime,
+      new Date(),
+    );
+    if (!dates.valid && dates.reason === 'invalid-range') {
       throw AppError.unprocessable(
         'Event endTime must be later than startTime',
+        'INVALID_TIME_RANGE',
+      );
+    }
+    if (!dates.valid) {
+      throw AppError.unprocessable(
+        'Event startTime must be in the future',
         'INVALID_TIME_RANGE',
       );
     }
@@ -42,7 +49,7 @@ export class EventsService {
   async updateStatus(id: string, nextStatus: EventStatus) {
     const event = await this.repository.findById(id);
     if (!event) throw AppError.notFound(`Event ${id} was not found`);
-    if (!allowedTransitions[event.status].includes(nextStatus)) {
+    if (!canTransitionEventStatus(event.status, nextStatus)) {
       throw AppError.unprocessable(
         `Cannot change event status from ${event.status} to ${nextStatus}`,
         'INVALID_STATE_TRANSITION',
