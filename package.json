@@ -15,8 +15,14 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "typecheck": "tsc --noEmit",
-    "test:smoke": "vitest run",
-    "check": "npm run format:check && npm run lint && npm run typecheck && npm run test:smoke && npm run build",
+    "test": "tsx scripts/run-all-tests.ts",
+    "test:unit": "vitest run tests/unit",
+    "test:integration": "vitest run tests/integration",
+    "test:e2e": "vitest run tests/e2e",
+    "test:coverage": "vitest run tests/unit --coverage",
+    "test:mutation": "stryker run",
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm run test:unit && npm run build",
+    "db:migrate": "tsx src/shared/db/migrate.ts",
     "hooks:install": "husky",
     "prepare": "husky"
   },
@@ -30,11 +36,15 @@
     ]
   },
   "dependencies": {
-    "fastify": "^5.12.9"
+    "fastify": "^5.12.9",
+    "postgres": "^4.3.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@stryker-mutator/core": "^10.1.1",
+    "@stryker-mutator/vitest-runner": "^10.1.1",
     "@types/node": "^26.6.12",
+    "@vitest/coverage-v8": "^5.1.2",
     "eslint": "^10.17.0",
     "globals": "^17.15.0",
     "husky": "^9.1.7",

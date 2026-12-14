@@ -1,9 +1,14 @@
 # EventFlow API
 
-EventFlow API is a backend foundation for planning events, choosing venues, and
-building service budgets. This repository starts the project as a TypeScript
-Fastify modular monolith with four domain slices: venues, services, events, and
-bookings.
+EventFlow API is a TypeScript and Fastify modular monolith for planning events,
+selecting venues, and building service budgets. It includes four vertical
+domain slices: venues, services, events, and bookings.
+
+## Current capabilities
+
+The API supports two storage modes: `memory` for local development and
+`postgres` for persistent storage. The PostgreSQL service runs through Docker
+Compose and is exposed on port `5439`.
 
 ## Documentation
 
@@ -13,24 +18,28 @@ bookings.
 - [Engineering guidelines](standards/GUIDELINES.md)
 - [Deployment and local run](docs/DEPLOYMENT.md)
 - [Data definitions](docs/DATA-DEFINITIONS.md)
+- [Defense report: Task 1](DEFENSE.md)
+- [Defense report: Task 2](DEFENSE-task2.md)
 
 ## Repository structure
 
 ```text
 src/
   app.ts, server.ts
-  shared/                 Shared configuration, errors, logging, and types
+  shared/                 Configuration, errors, logging, DB, and common types
   modules/
-    venues/               Venue contracts, repository, service, and routes
+    venues/               Venue domain slice
     services/             Service catalog slice
-    events/               Event lifecycle slice
-    bookings/             Booking orchestration slice
-tests/smoke/              Fastify health endpoint smoke test
+    events/                Event lifecycle slice
+    bookings/              Booking and idempotency workflows
+migrations/                PostgreSQL schema migrations
+tests/
+  smoke/                   In-memory health and API smoke tests
+  integration/             PostgreSQL workflow tests
 ```
 
-Each domain module exposes its public API from `index.ts`. Module routes are
-registered under `/<module>`; `GET /health` reports the application status and
-registered module names.
+Routes are versioned under `/api/v1/<module>`. `GET /health` reports the
+application status and the modules loaded by the filesystem autoloader.
 
 ## Requirements and commands
 
@@ -42,15 +51,34 @@ cp .env.example .env
 npm run dev
 ```
 
+To run against PostgreSQL, start the Compose database and apply migrations:
+
+```bash
+docker compose up -d postgres
+npm run db:migrate
+npm run test:integration
+```
+
 Available checks and runtime commands:
 
 ```bash
-npm run check       # format, lint, types, smoke test, and build
+npm run check       # format, lint, types, smoke tests, and build
 npm run test:smoke
 npm run build
 npm start
 ```
 
-Configuration is read from `NODE_ENV`, `HOST`, `PORT`, and `LOG_LEVEL`. The
-first project stage does not connect to PostgreSQL; persistence is planned for
-the next stage.
+Configuration is read from `NODE_ENV`, `HOST`, `PORT`, `LOG_LEVEL`,
+`STORAGE_MODE`, and `DATABASE_URL`.
+
+## Тестування та верифікація (Завдання 3)
+
+- **Повний прогін (Docker PostgreSQL 17 + міграції + unit + integration + E2E):** `make test` або `npm test`
+- **Покриття гілок доменної логіки (`@vitest/coverage-v8`):** `npm run test:coverage`
+- **Мутаційне тестування (`Stryker`):** `make mutation` або `npm run test:mutation`
+
+## Звіти захисту (DEFENSE)
+
+- [DEFENSE.md](./DEFENSE.md) — Завдання 1 (Постановка задачі та архітектура)
+- [DEFENSE-task2.md](./DEFENSE-task2.md) — Завдання 2 (Прототип → PostgreSQL)
+- [DEFENSE-task3.md](./DEFENSE-task3.md) — Завдання 3 (Тестування і верифікація)

@@ -1,78 +1,31 @@
-# EventFlow API — Специфікація Завдання 1 (Фундамент і структура)
+# EventFlow API — Специфікація Завдання 3 (Тестування і верифікація)
 
-## 1. Намір та межі (Scope)
-**EventFlow API** — бекенд-сервіс для планування подій, підбору локацій і формування кошторису послуг підрядників.
-- **У межах (In Scope, Лаб 1):** каркас Fastify-застосунку на TypeScript (ESM, `strict`), вертикальні модулі (`events`, `venues`, `services`, `bookings`), динамічний автолоадер (`node:fs/promises`) для `*.plugin.ts` та `*.routes.ts` із версіонованим префіксом `/api/v1/<module>`, валідація `env` при старті, healthcheck-ендпойнт, статичні перевірки (ESLint, Prettier, `tsc`), smoke-тести (Vitest), git-хуки (`husky` + `lint-staged`), документація та ADR.
-- **Поза межами (Out of Scope, v1):** реєстрація/JWT-аутентифікація (ініціатор передається в заголовку `x-user-id`), інтеграція PostgreSQL (запланована на Лаб 2; драйвер `postgres` у Лаб 1 не встановлюється).
+## 1. Мета та принципи верифікації
+Забезпечити доведену перевірку бізнес-поведінки **EventFlow API** на трьох динамічних рівнях (Unit, Інтеграційний, E2E) та перевірку якості самих тестів через мутаційне тестування (**Stryker**)[cite: 99, 106].
+- **Покриття (Coverage):** використовується `@vitest/coverage-v8` з фокусом на покритті **гілок (`branches`)** критичної логіки; жорсткий поріг `100%` у конфігурації свідомо не встановлюється (щоб уникнути закону Гудхарта та тестів заради рядків)[cite: 106].
+- **Заборона тестового коду в продакшні:** у `src/` не створюються класи чи гілки «лише для тестів»; доменні функції проєктуються чистими (детермінованими), з передачею часу `now` параметром[cite: 103, 104].
 
-## 2. Модулі та модель даних (ER)
-Система складається з 4 доменних модулів у `src/modules/` та спільного ядра `src/shared/`:
-- `venues` — управління локаціями, місткістю та погодинними ставками.
-- `services` — каталог послуг підрядників (`fixed` або `hourly` тарифікація).
-- `events` — життєвий цикл подій (`draft` → `planned` → `active` → `completed` / `cancelled`).
-- `bookings` — транзакційне бронювання локації та пакету послуг під подію.
+## 2. Операційне розділення рівнів тестів (за точкою входу та метою)
 
-```mermaid
-erDiagram
-    VENUES ||--o{ BOOKINGS : "hosts"
-    EVENTS ||--o{ BOOKINGS : "has"
-    BOOKINGS ||--|{ BOOKING_SERVICES : "includes"
-    SERVICES ||--o{ BOOKING_SERVICES : "referenced_in"
+| Рівень | Розташування | Точка входу | Реальні залежності | Що доводить |
+| :--- | :--- | :--- | :--- | :--- |
+| **Unit** | `tests/unit/*.test.ts` | Чисті функції (`booking-pricing.ts`, `event-status.ts`) | Немає (герметично: без мережі, БД, `Date.now()`, фреймворків моків)[cite: 104] | Усі гілки та граничні умови розрахунку кошторису, знижки 10%, місткості, валідації інтервалів і переходів статусів подій. |
+| **Інтеграційний** | `tests/integration/*.test.ts` | Внутрішній API: репозиторії (`Postgres*Repository`) + DB-утиліти | PostgreSQL 17 у Docker (`localhost:5439`, реальні міграції з `migrations/`) | Коректність SQL-запитів, блокування `FOR UPDATE`, ретраї транзакцій, конкурентна ідемпотентність, відсутність N+1 (`<= 3` запити) та відсутність протікання даних між тестами (`TRUNCATE ... CASCADE`)[cite: 104, 109]. |
+| **E2E** | `tests/e2e/*.test.ts` | Зовнішній інтерфейс: реальний HTTP-сервер (`app.listen({ port: 0 })`) + `fetch` | Повний стек: Fastify HTTP + заголовки `x-user-id` / `Idempotency-Key` + PostgreSQL 17 | Повні сценарії користувача від HTTP-запиту до перевірки фактичного запису в таблицях БД (`venues`, `services`, `events`, `bookings`, `booking_services`, `idempotency_keys`), каскадне скасування та обробка помилок (`400`, `409`, `422`, `503`)[cite: 105, 114]. |
 
-    VENUES {
-        uuid id PK
-        string name
-        int capacity
-        int hourly_rate_cents
-        boolean is_active
-    }
-    EVENTS {
-        uuid id PK
-        uuid organizer_id
-        string title
-        timestamp start_time
-        timestamp end_time
-        int expected_guests
-        int budget_cents
-        string status
-    }
-    SERVICES {
-        uuid id PK
-        string name
-        string category
-        string price_type "fixed | hourly"
-        int price_cents
-    }
-    BOOKINGS {
-        uuid id PK
-        uuid event_id FK
-        uuid venue_id FK
-        string status "pending | confirmed | cancelled"
-        int venue_rate_snapshot_cents
-        int discount_percent
-        int total_cents
-    }
-    BOOKING_SERVICES {
-        uuid booking_id PK,FK
-        uuid service_id PK,FK
-        int unit_price_snapshot_cents
-        string pricing_type_snapshot
-    }
-```
-
-## 3. Ключові сценарії оновлення даних
-Усі модульні HTTP-ендпойнти монтуються під версіонованим префіксом `/api/v1/<module>`:
-1. **Створення та підтвердження бронювання (`bookings` → читає `events`, `venues`, `services`):**
-   - Перевірка місткості: `event.expected_guests <= venue.capacity` (інакше `422 Unprocessable Entity`).
-   - Перевірка доступності слоту: відсутність інших `confirmed` бронювань на `venue_id`, що перетинаються з інтервалом `[start_time, end_time)` (інакше `409 Conflict`).
-   - Розрахунок кошторису (у центах/копійках, `integer`): `base = venue.hourly_rate * duration_hours + sum(fixed ? price : price * duration_hours)`.
-   - Якщо унікальних послуг `>= 3`, застосовується знижка 10%: `total = Math.round(base * 0.9)`.
-   - Фіксація цін у полях `*_snapshot_*`, переведення статусу `Booking` у `confirmed`, а `Event` — у `planned`.
-2. **Зміна статусу події (`events`):** послідовні переходи `draft` → `planned` → `active` → `completed` або скасування (`cancelled`) із вивільненням слоту бронювання.
+## 3. Одна команда запуску та ізоляція даних
+- **`make test` (`npm test`):**
+  1. Автоматично піднімає інфраструктуру (`docker compose up -d`).
+  2. Очікує готовності PostgreSQL 17 на порту `5439` (цикл перевірки `SELECT 1`).
+  3. Застосовує актуальні міграції (`migrations/*.sql`) до основної (`eventflow`) та тестової (`eventflow_test`) баз даних.
+  4. Запускає послідовно всі три рівні тестів (`unit` → `integration` → `e2e`) без паралельних перегонів за спільну БД (`fileParallelism: false` для DB-рівнів) та з очищенням `TRUNCATE ... CASCADE` перед кожним тестом.
+  5. Гарантовано проходить **двічі поспіль** (`make test && make test`) без залишкового стану[cite: 108, 109].
+- **`make mutation` (`npm run test:mutation`):**
+  - Запускає **Stryker** (`@stryker-mutator/core` + `@stryker-mutator/vitest-runner`, `coverageAnalysis: 'perTest'`) для цільових доменних модулів: `src/modules/bookings/booking-pricing.ts` та `src/modules/events/event-status.ts`[cite: 107, 108].
+  - Зберігає звіт мутацій (JSON + HTML + консольний підсумок) для класифікації вижилих мутантів (`реальна прогалина`, `еквівалентний`, `прийнятний`)[cite: 107, 108].
 
 ## 4. Критерії прийняття (Acceptance Criteria)
-1. **Структура та автолоадер:** папки відповідають `ARCHITECTURE.md`; `src/app.ts` не містить статичних імпортів модулів, а динамічно сканує `src/modules/<name>/` (підтримуючи `*.plugin.ts` і `*.routes.ts` із префіксом `/api/v1/<name>`, як у `src/`, так і в скомпільованому `dist/`).
-2. **Конфігурація та безпека залежностей:** `buildApp(config)` приймає валідований конфіг із `src/shared/config/env.ts`; у `.npmrc` зафіксовано `ignore-scripts=true`; у `package.json` немає невикористаних бібліотек (`postgres`, `axios` тощо).
-3. **Конвеєр якості:** `npm run check` (форматування, лінтер, typecheck, smoke-тести, збірка) проходить із кодом `0`.
-4. **Git-хуки:** скрипт `npm run hooks:install` налаштовує `core.hooksPath=.husky/_`; спроба закомітити код із помилкою лінтера або невідформатований файл блокується pre-commit хуком.
-5. **Працездатність:** сервер стартує та відповідає `200 OK` на `GET /health` із відсортованим списком завантажених модулів (`["bookings", "events", "services", "venues"]`), а модульні маршрути доступні за префіксом `/api/v1/<module>`.
+1. Чисті доменні модулі `booking-pricing.ts` та `event-status.ts` виділені, використовуються сервісами та повністю покриті гілками в `tests/unit/*.test.ts`[cite: 106, 108].
+2. Реалізовано всі три рівні тестів (`tests/unit`, `tests/integration`, `tests/e2e`); усі перевірки проходять за однією командою `make test` двічі поспіль[cite: 108, 109].
+3. `make mutation` відтворювано запускає Stryker і формує звіт по мутантах[cite: 107, 108].
+4. Вижилі мутанти класифіковані, знайдено та підсилено топ-3 слабких «зелених» тести, результати зафіксовані у `DEFENSE-task3.md` (із посиланням у `README.md`)[cite: 107, 108].
