@@ -1,18 +1,20 @@
 import type { EventStatus } from './events.types.js';
 
-const transitions: Record<EventStatus, readonly EventStatus[]> = {
-  draft: ['planned', 'cancelled'],
-  planned: ['active', 'cancelled'],
-  active: ['completed', 'cancelled'],
-  completed: [],
-  cancelled: [],
-};
-
 export function canTransitionEventStatus(
   current: EventStatus,
   next: EventStatus,
 ): boolean {
-  return transitions[current].includes(next);
+  switch (current) {
+    case 'draft':
+      return next === 'planned' || next === 'cancelled';
+    case 'planned':
+      return next === 'active' || next === 'cancelled';
+    case 'active':
+      return next === 'completed' || next === 'cancelled';
+    case 'completed':
+    case 'cancelled':
+      return false;
+  }
 }
 
 export type EventDateValidation =

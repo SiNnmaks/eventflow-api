@@ -12,10 +12,10 @@ describe('booking pricing', () => {
     ).toBe(1.5);
     expect(() =>
       calculateDurationHours('2030-01-01T11:00:00Z', '2030-01-01T11:00:00Z'),
-    ).toThrow(RangeError);
+    ).toThrow('endTime must be later than startTime');
     expect(() =>
       calculateDurationHours('invalid', '2030-01-01T12:00:00Z'),
-    ).toThrow(RangeError);
+    ).toThrow('endTime must be later than startTime');
   });
 
   it.each([0, 1, 2, 3, 4])('prices %i unique services', (count) => {
