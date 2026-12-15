@@ -101,3 +101,14 @@ Configuration is read from `NODE_ENV`, `HOST`, `PORT`, `LOG_LEVEL`,
 npm run db:migrate — застосування SQL-міграцій (migrations/structural, migrations/indexes).
 
 npm run db:seed — наповнення БД початковими довідковими даними (запускається окремо від міграцій).
+
+## Перформанс-тестування та бібліотека `@eventflow/booking-engine` (Завдання 5)
+
+- **Звіт захисту та результати вимірів:** [`DEFENSE-task5.md`](./DEFENSE-task5.md), детальні звіти бенчмарків — [`perf-results/comparison.md`](./perf-results/comparison.md) та [`perf-results/cpu-profile-summary.md`](./perf-results/cpu-profile-summary.md).
+- **Ізольована бібліотека бронювань:** `packages/booking-engine` (`@eventflow/booking-engine`) — містить доменну логіку бронювання, перевірку слотів, розрахунок знижок та ідемпотентність із конструкторним DI (`src/shared/di/container.ts`) без залежностей від Fastify чи драйвера БД.
+- **Відтворення навантажувального тестування та профайлінгу (PostgreSQL 17):**
+  ```bash
+  npm run db:seed:perf
+  npm run load -- --mode=optimized
+  npm run profile
+  ```
