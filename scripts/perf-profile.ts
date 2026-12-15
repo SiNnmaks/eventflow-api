@@ -3,67 +3,69 @@ import { readdir, readFile, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 await mkdir('perf-results', { recursive: true });
-const processEnv = {
-  ...process.env,
-  STORAGE_MODE: process.env.STORAGE_MODE ?? 'postgres',
-  PORT: process.env.PORT ?? '3000',
-  CPU_PROFILE_SHUTDOWN: '1',
-};
-const server = spawn(
-  process.execPath,
-  [
-    '--cpu-prof',
-    '--cpu-prof-dir=perf-results',
-    '--import',
-    'tsx',
-    'src/server.ts',
-  ],
-  { env: processEnv, stdio: 'inherit' },
-);
-const base = `http://127.0.0.1:${processEnv.PORT}`;
-try {
-  let ready = false;
-  for (let i = 0; i < 60; i++) {
-    try {
-      if ((await fetch(`${base}/health`)).ok) {
-        ready = true;
-        break;
+if (process.env.PERF_PROFILE_SUMMARY_ONLY !== '1') {
+  const processEnv = {
+    ...process.env,
+    STORAGE_MODE: process.env.STORAGE_MODE ?? 'postgres',
+    PORT: process.env.PORT ?? '3000',
+    CPU_PROFILE_SHUTDOWN: '1',
+  };
+  const server = spawn(
+    process.execPath,
+    [
+      '--cpu-prof',
+      `--cpu-prof-dir=${path.resolve('perf-results')}`,
+      '--import',
+      'tsx',
+      'src/server.ts',
+    ],
+    { env: processEnv, stdio: ['ignore', 'inherit', 'inherit', 'ipc'] },
+  );
+  const base = `http://127.0.0.1:${processEnv.PORT}`;
+  try {
+    let ready = false;
+    for (let i = 0; i < 60; i++) {
+      try {
+        if ((await fetch(`${base}/health`)).ok) {
+          ready = true;
+          break;
+        }
+      } catch {
+        // Retry until the server is ready.
       }
-    } catch {
-      // Retry until the server is ready.
+      await new Promise((r) => setTimeout(r, 500));
     }
-    await new Promise((r) => setTimeout(r, 500));
+    if (!ready) throw new Error('Profile server did not become healthy');
+    const loadArgs = [
+      'node_modules/tsx/dist/cli.mjs',
+      'scripts/perf-load.ts',
+      ...(process.env.PERF_MODE === 'optimized' ? ['--mode=optimized'] : []),
+    ];
+    const load = spawn(process.execPath, loadArgs, {
+      env: processEnv,
+      stdio: 'inherit',
+    });
+    const code = await new Promise<number>((resolve, reject) => {
+      load.once('error', reject);
+      load.once('exit', (value) => resolve(value ?? 1));
+    });
+    if (code !== 0) throw new Error(`Load harness exited with ${code}`);
+  } finally {
+    server.send({ type: 'profile-stop' });
+    await new Promise<void>((resolve) => {
+      if (server.exitCode !== null) resolve();
+      else {
+        server.once('exit', () => resolve());
+        setTimeout(() => {
+          server.kill();
+          resolve();
+        }, 15000).unref();
+      }
+    });
   }
-  if (!ready) throw new Error('Profile server did not become healthy');
-  const loadArgs = [
-    'node_modules/tsx/dist/cli.mjs',
-    'scripts/perf-load.ts',
-    ...(process.env.PERF_MODE === 'optimized' ? ['--mode=optimized'] : []),
-  ];
-  const load = spawn(process.execPath, loadArgs, {
-    env: processEnv,
-    stdio: 'inherit',
-  });
-  const code = await new Promise<number>((resolve, reject) => {
-    load.once('error', reject);
-    load.once('exit', (value) => resolve(value ?? 1));
-  });
-  if (code !== 0) throw new Error(`Load harness exited with ${code}`);
-} finally {
-  server.kill('SIGINT');
-  await new Promise<void>((resolve) => {
-    if (server.exitCode !== null) resolve();
-    else {
-      server.once('exit', () => resolve());
-      setTimeout(() => {
-        server.kill('SIGKILL');
-        resolve();
-      }, 15000).unref();
-    }
-  });
 }
 const files = (await readdir('perf-results'))
-  .filter((file) => file.endsWith('.cpuprofile'))
+  .filter((file) => file.startsWith('eventflow-cpu-profile-'))
   .sort();
 const profileFile = files.at(-1);
 if (!profileFile) throw new Error('Node did not produce a .cpuprofile');
