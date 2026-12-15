@@ -21,7 +21,7 @@ export interface BookingsRepository {
   findById(id: Booking['id']): Promise<Booking | null>;
   findByEventId(eventId: string): Promise<Booking[]>;
   findByVenueId(venueId: string): Promise<Booking[]>;
-  list(): Promise<Booking[]>;
+  list(filter?: { status?: BookingStatus; limit?: number }): Promise<Booking[]>;
   updateStatus(id: string, status: BookingStatus): Promise<Booking | null>;
 }
 
@@ -101,11 +101,14 @@ export class InMemoryBookingsRepository implements BookingsRepository {
       .map((booking) => structuredClone(booking));
   }
 
-  async list(): Promise<Booking[]> {
+  async list(
+    filter: { status?: BookingStatus; limit?: number } = {},
+  ): Promise<Booking[]> {
     logStorageOperation(this.logger, 'bookings', 'list');
-    return [...this.records.values()].map((booking) =>
-      structuredClone(booking),
-    );
+    return [...this.records.values()]
+      .filter((booking) => !filter.status || booking.status === filter.status)
+      .slice(0, filter.limit ?? 100)
+      .map((booking) => structuredClone(booking));
   }
 
   async updateStatus(
@@ -270,15 +273,15 @@ export class PostgresBookingRepository implements BookingsRepository {
         `;
         if (!row) throw new Error('Inserted booking was not returned');
 
-        for (const service of input.services) {
-          await transaction`
-            INSERT INTO booking_services (
-              booking_id, service_id, unit_price_snapshot_cents, pricing_type_snapshot
-            ) VALUES (
-              ${id}, ${service.serviceId}, ${service.unitPriceSnapshotCents},
-              ${service.pricingTypeSnapshot}
-            )
-          `;
+        if (input.services.length > 0) {
+          await transaction`INSERT INTO booking_services ${transaction(
+            input.services.map((service) => ({
+              booking_id: id,
+              service_id: service.serviceId,
+              unit_price_snapshot_cents: service.unitPriceSnapshotCents,
+              pricing_type_snapshot: service.pricingTypeSnapshot,
+            })),
+          )} `;
         }
 
         const booking = mapBooking(
@@ -430,12 +433,16 @@ export class PostgresBookingRepository implements BookingsRepository {
     return rows.map((row) => mapBooking(row));
   }
 
-  async list(): Promise<Booking[]> {
+  async list(
+    filter: { status?: BookingStatus; limit?: number } = {},
+  ): Promise<Booking[]> {
     logStorageOperation(this.logger, 'bookings', 'list');
     const rows = await this.sql<BookingRow[]>`
       SELECT id, event_id, venue_id, status, venue_rate_snapshot_cents,
         discount_percent, total_cents, created_at
-      FROM bookings ORDER BY created_at, id
+      FROM bookings
+      ${filter.status ? this.sql`WHERE status = ${filter.status}` : this.sql``}
+      ORDER BY created_at, id LIMIT ${Math.min(Math.max(filter.limit ?? 100, 1), 1000)}
     `;
     if (rows.length === 0) return [];
 

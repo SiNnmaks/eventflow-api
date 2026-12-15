@@ -42,7 +42,30 @@ export const bookingsRoutes: FastifyPluginAsync = async (app) => {
     },
   );
 
-  app.get('/', async () => app.services.bookings.list());
+  app.get<{
+    Querystring: {
+      status?: 'pending' | 'confirmed' | 'cancelled';
+      limit?: number;
+    };
+  }>(
+    '/',
+    {
+      schema: {
+        querystring: {
+          type: 'object',
+          properties: {
+            status: {
+              type: 'string',
+              enum: ['pending', 'confirmed', 'cancelled'],
+            },
+            limit: { type: 'integer', minimum: 1, maximum: 1000 },
+          },
+          additionalProperties: false,
+        },
+      },
+    },
+    async (request) => app.services.bookings.list(request.query),
+  );
 
   app.post<{ Params: { id: string } }>(
     '/:id/confirm',

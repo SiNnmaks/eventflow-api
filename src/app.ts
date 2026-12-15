@@ -102,6 +102,20 @@ export async function buildApp(
   logStream?: LogStream,
 ): Promise<FastifyInstance> {
   const app = Fastify({ logger: loggerOptions(config.LOG_LEVEL, logStream) });
+  const requestDurations: number[] = [];
+  const requestStarts = new WeakMap<object, number>();
+  app.addHook('onRequest', (request, _reply, done) => {
+    requestStarts.set(request, performance.now());
+    done();
+  });
+  app.addHook('onResponse', (request, _reply, done) => {
+    const started = requestStarts.get(request);
+    if (started !== undefined) {
+      requestDurations.push(performance.now() - started);
+      if (requestDurations.length > 10_000) requestDurations.shift();
+    }
+    done();
+  });
   const container = createContainer(app.log, config, repositories);
   app.decorate('container', container);
   app.decorate('services', container.services);
@@ -213,6 +227,31 @@ export async function buildApp(
     commitSha: config.APP_COMMIT_SHA,
     environment: config.NODE_ENV,
   }));
+  app.get('/internal/perf', async () => {
+    const ordered = [...requestDurations].sort((left, right) => left - right);
+    const percentile = (fraction: number) =>
+      ordered.length
+        ? ordered[
+            Math.min(
+              ordered.length - 1,
+              Math.ceil(ordered.length * fraction) - 1,
+            )
+          ]
+        : 0;
+    const memory = process.memoryUsage();
+    return {
+      requestCount: ordered.length,
+      requestLatencyMs: {
+        p50: percentile(0.5),
+        p95: percentile(0.95),
+        p99: percentile(0.99),
+      },
+      poolWaitMs: null,
+      poolWaitNote:
+        'postgres.js does not expose pool acquisition duration through its public API',
+      memory: { rss: memory.rss, heapUsed: memory.heapUsed },
+    };
+  });
   app.get('/health', async (_request, reply) => {
     const uptimeSec = Math.floor(process.uptime());
     if (config.STORAGE_MODE === 'memory') {
@@ -233,6 +272,18 @@ export async function buildApp(
         uptimeSec,
       });
     }
+  });
+
+  app.get('/api/v1/analytics/venues-summary', async () => {
+    if (!container.sql) return [];
+    return container.sql`
+      SELECT v.id AS "venueId", v.name,
+        count(b.id)::int AS "bookingCount",
+        count(b.id) FILTER (WHERE b.status = 'confirmed')::int AS "confirmedCount",
+        coalesce(sum(b.total_cents) FILTER (WHERE b.status = 'confirmed'), 0)::bigint AS "revenueCents"
+      FROM venues v LEFT JOIN bookings b ON b.venue_id = v.id
+      GROUP BY v.id, v.name ORDER BY v.name
+    `;
   });
 
   return app;

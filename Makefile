@@ -1,4 +1,4 @@
-.PHONY: test test-unit test-integration test-e2e coverage mutation
+.PHONY: test test-unit test-integration test-e2e coverage mutation load profile
 
 test:
 	npm test
@@ -17,3 +17,9 @@ coverage:
 
 mutation:
 	npm run test:mutation
+
+load:
+	npm run load
+
+profile:
+	npm run profile
