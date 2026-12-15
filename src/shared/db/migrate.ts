@@ -1,15 +1,12 @@
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import postgres from 'postgres';
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl)
   throw new Error('DATABASE_URL must be configured to run migrations');
 
-const migrationsRoot = fileURLToPath(
-  new URL('../../../migrations/', import.meta.url),
-);
+const migrationsRoot = path.resolve(process.cwd(), 'migrations');
 const sql = postgres(databaseUrl, { max: 1 });
 
 async function migrationFiles(
