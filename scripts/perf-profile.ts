@@ -13,7 +13,8 @@ const server = spawn(
   [
     '--cpu-prof',
     '--cpu-prof-dir=perf-results',
-    'node_modules/tsx/dist/cli.mjs',
+    '--import',
+    'tsx',
     'src/server.ts',
   ],
   { env: processEnv, stdio: 'inherit' },
@@ -33,18 +34,22 @@ try {
     await new Promise((r) => setTimeout(r, 500));
   }
   if (!ready) throw new Error('Profile server did not become healthy');
-  const load = spawn(
-    process.execPath,
-    ['node_modules/tsx/dist/cli.mjs', 'scripts/perf-load.ts'],
-    { env: processEnv, stdio: 'inherit' },
-  );
+  const loadArgs = [
+    'node_modules/tsx/dist/cli.mjs',
+    'scripts/perf-load.ts',
+    ...(process.env.PERF_MODE === 'optimized' ? ['--mode=optimized'] : []),
+  ];
+  const load = spawn(process.execPath, loadArgs, {
+    env: processEnv,
+    stdio: 'inherit',
+  });
   const code = await new Promise<number>((resolve, reject) => {
     load.once('error', reject);
     load.once('exit', (value) => resolve(value ?? 1));
   });
   if (code !== 0) throw new Error(`Load harness exited with ${code}`);
 } finally {
-  server.kill('SIGTERM');
+  server.kill('SIGINT');
   await new Promise<void>((resolve) => {
     if (server.exitCode !== null) resolve();
     else {
@@ -80,12 +85,16 @@ for (let i = 0; i < (profile.samples?.length ?? 0); i++)
     (self.get(profile.samples![i]!) ?? 0) + (profile.timeDeltas?.[i] ?? 0),
   );
 const totals = new Map<number, number>();
-const visit = (id: number, duration: number) => {
-  totals.set(id, (totals.get(id) ?? 0) + duration);
-  const node = profile.nodes.find((item) => item.id === id);
-  for (const child of node?.children ?? []) visit(child, duration);
-};
-for (const [id, duration] of self) visit(id, duration);
+const parents = new Map<number, number>();
+for (const node of profile.nodes)
+  for (const child of node.children ?? []) parents.set(child, node.id);
+for (const [id, duration] of self) {
+  let current: number | undefined = id;
+  while (current !== undefined) {
+    totals.set(current, (totals.get(current) ?? 0) + duration);
+    current = parents.get(current);
+  }
+}
 const rows = profile.nodes
   .map((node) => ({
     name: node.callFrame.functionName || '(anonymous)',

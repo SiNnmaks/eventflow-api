@@ -53,9 +53,25 @@ for (const database of ['eventflow', 'eventflow_test']) {
 }
 
 for (const directory of ['unit', 'integration', 'e2e']) {
-  run(process.execPath, [
-    'node_modules/vitest/vitest.mjs',
-    'run',
-    `tests/${directory}`,
-  ]);
+  run(
+    process.execPath,
+    [
+      'node_modules/vitest/vitest.mjs',
+      'run',
+      ...(directory === 'unit' ? [] : ['--no-file-parallelism']),
+      `tests/${directory}`,
+    ],
+    directory === 'unit'
+      ? process.env
+      : {
+          ...process.env,
+          DATABASE_URL: databaseUrl('eventflow_test'),
+        },
+  );
 }
+run(process.execPath, [
+  'node_modules/vitest/vitest.mjs',
+  'run',
+  '--config',
+  'packages/booking-engine/vitest.config.ts',
+]);

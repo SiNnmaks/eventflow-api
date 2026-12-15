@@ -9,14 +9,14 @@
   },
   "scripts": {
     "dev": "tsx watch src/server.ts",
-    "build": "tsc",
+    "build": "npm run build --workspace=@eventflow/booking-engine && tsc",
     "start": "node dist/src/server.js",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "npm run build --workspace=@eventflow/booking-engine && tsc --noEmit",
     "test": "tsx scripts/run-all-tests.ts",
-    "test:unit": "vitest run tests/unit",
+    "test:unit": "vitest run tests/unit && npm run test --workspace=@eventflow/booking-engine",
     "test:integration": "vitest run tests/integration",
     "test:e2e": "vitest run tests/e2e",
     "test:coverage": "vitest run tests/unit --coverage",
@@ -45,6 +45,7 @@
     ]
   },
   "dependencies": {
+    "@eventflow/booking-engine": "1.0.0",
     "fastify": "^5.12.9",
     "postgres": "^4.3.0"
   },
