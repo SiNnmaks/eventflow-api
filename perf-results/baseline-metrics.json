@@ -1,0 +1,238 @@
+{
+  "generatedAt": "2026-12-15T09:31:41.162Z",
+  "mode": "baseline",
+  "baseUrl": "http://127.0.0.1:3000",
+  "commitSha": "unknown",
+  "node": "v22.15.0",
+  "database": "PostgreSQL 17.12 on x86_64-pc-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit",
+  "scenarios": {
+    "S1 bookings": {
+      "repeats": [
+        {
+          "p50": 5914.8616999999995,
+          "p95": 6959.3580999999995,
+          "p99": 6959.3580999999995,
+          "rps": 1.2815003099379694,
+          "requests": 18,
+          "errors": 0,
+          "elapsedMs": 14046.0364,
+          "eventLoopLagMs": 33.50541751558753,
+          "rss": 210702336,
+          "heapUsed": 9718608
+        },
+        {
+          "p50": 5950.021000000001,
+          "p95": 7816.2039,
+          "p99": 7816.2039,
+          "rps": 1.201115797009254,
+          "requests": 17,
+          "errors": 0,
+          "elapsedMs": 14153.506300000001,
+          "eventLoopLagMs": 31.984967401360546,
+          "rss": 226238464,
+          "heapUsed": 9710080
+        },
+        {
+          "p50": 4353.0196,
+          "p95": 5951.561299999998,
+          "p99": 6060.3988999999965,
+          "rps": 1.5616299236913798,
+          "requests": 22,
+          "errors": 0,
+          "elapsedMs": 14087.844799999999,
+          "eventLoopLagMs": 31.438990031319907,
+          "rss": 229261312,
+          "heapUsed": 9666000
+        }
+      ],
+      "minRps": 1.201115797009254,
+      "medianRps": 1.2815003099379694,
+      "maxRps": 1.5616299236913798,
+      "cpuVsPoolWait": "CPU and pool wait are not separately instrumented by this harness; event loop lag and request latency are recorded."
+    },
+    "S1 events": {
+      "repeats": [
+        {
+          "p50": 507.6348999999973,
+          "p95": 598.1590999999971,
+          "p99": 640.5606999999945,
+          "rps": 15.394710614126664,
+          "requests": 160,
+          "errors": 0,
+          "elapsedMs": 10393.180099999998,
+          "eventLoopLagMs": 28.526006857142857,
+          "rss": 102580224,
+          "heapUsed": 9787744
+        },
+        {
+          "p50": 521.103200000005,
+          "p95": 686.8758999999991,
+          "p99": 724.1263000000035,
+          "rps": 14.8899326158963,
+          "requests": 156,
+          "errors": 0,
+          "elapsedMs": 10476.877499999995,
+          "eventLoopLagMs": 28.44659723160763,
+          "rss": 106819584,
+          "heapUsed": 10149600
+        },
+        {
+          "p50": 491.238400000002,
+          "p95": 604.5819999999949,
+          "p99": 717.4812999999995,
+          "rps": 15.821553864904606,
+          "requests": 164,
+          "errors": 0,
+          "elapsedMs": 10365.606400000004,
+          "eventLoopLagMs": 27.959628108108106,
+          "rss": 100032512,
+          "heapUsed": 9894432
+        }
+      ],
+      "minRps": 14.8899326158963,
+      "medianRps": 15.394710614126664,
+      "maxRps": 15.821553864904606,
+      "cpuVsPoolWait": "CPU and pool wait are not separately instrumented by this harness; event loop lag and request latency are recorded."
+    },
+    "S2 booking writes": {
+      "repeats": [
+        {
+          "p50": 5.330700000005891,
+          "p95": 7.230899999995017,
+          "p99": 9.246500000008382,
+          "rps": 717.8655235840315,
+          "requests": 7181,
+          "errors": 0,
+          "elapsedMs": 10003.266300000003,
+          "eventLoopLagMs": 20.724032668058456,
+          "rss": 150949888,
+          "heapUsed": 56813000
+        },
+        {
+          "p50": 4.987999999997555,
+          "p95": 6.204500000007101,
+          "p99": 7.351399999999558,
+          "rps": 784.0925573082793,
+          "requests": 7844,
+          "errors": 0,
+          "elapsedMs": 10003.921000000002,
+          "eventLoopLagMs": 20.462017971252568,
+          "rss": 151048192,
+          "heapUsed": 20026440
+        },
+        {
+          "p50": 4.9429999999993015,
+          "p95": 6.217499999998836,
+          "p99": 7.378100000001723,
+          "rps": 789.6269706823473,
+          "requests": 7899,
+          "errors": 0,
+          "elapsedMs": 10003.457699999999,
+          "eventLoopLagMs": 20.37993698159509,
+          "rss": 151375872,
+          "heapUsed": 27767984
+        }
+      ],
+      "minRps": 717.8655235840315,
+      "medianRps": 784.0925573082793,
+      "maxRps": 789.6269706823473,
+      "cpuVsPoolWait": "CPU and pool wait are not separately instrumented by this harness; event loop lag and request latency are recorded."
+    },
+    "S3 venue summary": {
+      "repeats": [
+        {
+          "p50": 48.72729999999865,
+          "p95": 86.72669999999925,
+          "p99": 94.10280000000785,
+          "rps": 147.4833610326246,
+          "requests": 1483,
+          "errors": 0,
+          "elapsedMs": 10055.371599999999,
+          "eventLoopLagMs": 23.93215572315036,
+          "rss": 151289856,
+          "heapUsed": 17664632
+        },
+        {
+          "p50": 78.1194000000105,
+          "p95": 99.13060000000405,
+          "p99": 112.13360000000102,
+          "rps": 101.1831008000561,
+          "requests": 1018,
+          "errors": 0,
+          "elapsedMs": 10060.968600000007,
+          "eventLoopLagMs": 25.02649856,
+          "rss": 151363584,
+          "heapUsed": 22747456
+        },
+        {
+          "p50": 81.28669999999693,
+          "p95": 101.99830000000657,
+          "p99": 117.49839999998221,
+          "rps": 96.97669640059522,
+          "requests": 977,
+          "errors": 0,
+          "elapsedMs": 10074.585300000006,
+          "eventLoopLagMs": 25.903379183462533,
+          "rss": 151379968,
+          "heapUsed": 16794016
+        }
+      ],
+      "minRps": 96.97669640059522,
+      "medianRps": 101.1831008000561,
+      "maxRps": 147.4833610326246,
+      "cpuVsPoolWait": "CPU and pool wait are not separately instrumented by this harness; event loop lag and request latency are recorded."
+    }
+  },
+  "explainAnalyzeBuffers": {
+    "S1": [
+      "Limit  (cost=4467.35..4478.85 rows=100 width=33) (actual time=28.388..31.982 rows=100 loops=1)",
+      "  Buffers: shared hit=1686",
+      "  ->  Gather Merge  (cost=4467.35..7236.44 rows=24079 width=33) (actual time=28.384..31.966 rows=100 loops=1)",
+      "        Workers Planned: 1",
+      "        Workers Launched: 1",
+      "        Buffers: shared hit=1686",
+      "        ->  Sort  (cost=3467.34..3527.54 rows=24079 width=33) (actual time=14.400..14.408 rows=100 loops=2)",
+      "              Sort Key: created_at, id",
+      "              Sort Method: top-N heapsort  Memory: 32kB",
+      "              Buffers: shared hit=1686",
+      "              Worker 0:  Sort Method: top-N heapsort  Memory: 32kB",
+      "              ->  Parallel Seq Scan on bookings  (cost=0.00..2547.06 rows=24079 width=33) (actual time=0.017..9.607 rows=16667 loops=2)",
+      "                    Filter: (status = 'confirmed'::text)",
+      "                    Rows Removed by Filter: 44795",
+      "                    Buffers: shared hit=1642",
+      "Planning:",
+      "  Buffers: shared hit=109",
+      "Planning Time: 1.406 ms",
+      "Execution Time: 32.269 ms"
+    ],
+    "S2": [
+      "Limit  (cost=0.00..1.62 rows=1 width=16) (actual time=0.010..0.011 rows=1 loops=1)",
+      "  Buffers: shared hit=2",
+      "  ->  Seq Scan on bookings  (cost=0.00..3488.32 rows=2156 width=16) (actual time=0.009..0.009 rows=1 loops=1)",
+      "        Filter: ((venue_id = '00000000-0000-4000-8000-000000000001'::uuid) AND (status = 'confirmed'::text))",
+      "        Buffers: shared hit=2",
+      "Planning Time: 0.095 ms",
+      "Execution Time: 0.023 ms"
+    ],
+    "S3": [
+      "HashAggregate  (cost=4189.06..4189.26 rows=20 width=32) (actual time=68.177..68.184 rows=20 loops=1)",
+      "  Group Key: v.id",
+      "  Batches: 1  Memory Usage: 24kB",
+      "  Buffers: shared hit=1643",
+      "  ->  Hash Right Join  (cost=1.45..3265.90 rows=123088 width=36) (actual time=0.053..43.893 rows=122924 loops=1)",
+      "        Hash Cond: (b.venue_id = v.id)",
+      "        Buffers: shared hit=1643",
+      "        ->  Seq Scan on bookings b  (cost=0.00..2872.88 rows=123088 width=36) (actual time=0.004..11.403 rows=122924 loops=1)",
+      "              Buffers: shared hit=1642",
+      "        ->  Hash  (cost=1.20..1.20 rows=20 width=16) (actual time=0.020..0.021 rows=20 loops=1)",
+      "              Buckets: 1024  Batches: 1  Memory Usage: 9kB",
+      "              Buffers: shared hit=1",
+      "              ->  Seq Scan on venues v  (cost=0.00..1.20 rows=20 width=16) (actual time=0.007..0.009 rows=20 loops=1)",
+      "                    Buffers: shared hit=1",
+      "Planning:",
+      "  Buffers: shared hit=51",
+      "Planning Time: 0.744 ms",
+      "Execution Time: 68.305 ms"
+    ]
+  }
+}

@@ -235,6 +235,18 @@ export async function buildApp(
     }
   });
 
+  app.get('/api/v1/analytics/venues-summary', async () => {
+    if (!container.sql) return [];
+    return container.sql`
+      SELECT v.id AS "venueId", v.name,
+        count(b.id)::int AS "bookingCount",
+        count(b.id) FILTER (WHERE b.status = 'confirmed')::int AS "confirmedCount",
+        coalesce(sum(b.total_cents) FILTER (WHERE b.status = 'confirmed'), 0)::bigint AS "revenueCents"
+      FROM venues v LEFT JOIN bookings b ON b.venue_id = v.id
+      GROUP BY v.id, v.name ORDER BY v.name
+    `;
+  });
+
   return app;
 }
 

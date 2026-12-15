@@ -26,9 +26,15 @@
     "db:migrate:structural": "tsx src/shared/db/migrate.ts --structural",
     "db:migrate:indexes": "tsx src/shared/db/migrate.ts --indexes",
     "db:seed": "tsx scripts/seed.ts",
+    "db:seed:perf": "tsx scripts/seed-perf.ts",
+    "load": "tsx scripts/perf-load.ts",
+    "profile": "tsx scripts/perf-profile.ts",
     "hooks:install": "husky",
     "prepare": "husky"
   },
+  "workspaces": [
+    "packages/*"
+  ],
   "lint-staged": {
     "*.{js,ts}": [
       "prettier --write",
