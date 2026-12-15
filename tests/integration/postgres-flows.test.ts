@@ -20,6 +20,7 @@ import {
 } from '../../src/shared/db/postgres.js';
 
 const databaseUrl =
+  process.env.DATABASE_URL ??
   'postgres://eventflow:eventflow@localhost:5439/eventflow_test';
 const userId = '7b9e7d1c-c67b-4ab1-8c01-34d54c5c04c2';
 const requestHeaders = { 'x-user-id': userId };
@@ -31,6 +32,8 @@ const config: AppConfig = {
   LOG_LEVEL: 'silent',
   STORAGE_MODE: 'postgres',
   DATABASE_URL: databaseUrl,
+  APP_VERSION: '1.0.0',
+  APP_COMMIT_SHA: 'unknown',
 };
 
 describe('PostgreSQL integration flows', () => {
@@ -38,7 +41,7 @@ describe('PostgreSQL integration flows', () => {
 
   beforeAll(async () => {
     const migrationUrl = new URL(
-      '../../migrations/001_init.sql',
+      '../../migrations/structural/001_init_tables.sql',
       import.meta.url,
     );
     const migration = await readFile(migrationUrl, 'utf8');

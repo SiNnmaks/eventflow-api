@@ -3,15 +3,15 @@ import { buildApp } from '../../src/app.js';
 import { loadEnv } from '../../src/shared/config/env.js';
 
 describe('application module autoloading', () => {
-  it('returns sorted loaded modules from GET /health', async () => {
+  it('returns memory readiness from GET /health', async () => {
     const app = await buildApp({ ...loadEnv(), LOG_LEVEL: 'silent' });
 
     const response = await app.inject({ method: 'GET', url: '/health' });
 
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({
+    expect(response.json()).toMatchObject({
       status: 'ok',
-      modules: ['bookings', 'events', 'services', 'venues'],
+      db: { reachable: true, latencyMs: 0 },
     });
     await app.close();
   });

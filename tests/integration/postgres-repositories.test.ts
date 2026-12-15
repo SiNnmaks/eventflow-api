@@ -15,6 +15,7 @@ import type { IdempotencyWrite } from '../../src/shared/di/idempotency.repo.js';
 import type { FastifyInstance } from 'fastify';
 
 const databaseUrl =
+  process.env.DATABASE_URL ??
   'postgres://eventflow:eventflow@localhost:5439/eventflow_test';
 const config: AppConfig = {
   NODE_ENV: 'test',
@@ -23,6 +24,8 @@ const config: AppConfig = {
   LOG_LEVEL: 'silent',
   STORAGE_MODE: 'postgres',
   DATABASE_URL: databaseUrl,
+  APP_VERSION: '1.0.0',
+  APP_COMMIT_SHA: 'unknown',
 };
 const organizerId = '7b9e7d1c-c67b-4ab1-8c01-34d54c5c04c2';
 
@@ -31,7 +34,10 @@ describe('PostgreSQL repositories', () => {
 
   beforeAll(async () => {
     const migration = await readFile(
-      new URL('../../migrations/001_init.sql', import.meta.url),
+      new URL(
+        '../../migrations/structural/001_init_tables.sql',
+        import.meta.url,
+      ),
       'utf8',
     );
     const setup = await (
