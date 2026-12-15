@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import postgres from 'postgres';
 
@@ -22,6 +22,8 @@ type Sample = {
   eventLoopLagMs: number;
   rss: number;
   heapUsed: number;
+  healthP95Ms?: number;
+  healthP99Ms?: number;
 };
 const percentile = (values: number[], p: number) =>
   values.length
@@ -43,6 +45,23 @@ async function runScenario(
     let requests = 0;
     const loop = monitorEventLoopDelay({ resolution: 20 });
     loop.enable();
+    const healthLatencies: number[] = [];
+    let healthPoll: NodeJS.Timeout | undefined;
+    let healthPollBusy = false;
+    if (name === 'S2 booking writes') {
+      healthPoll = setInterval(() => {
+        if (healthPollBusy) return;
+        healthPollBusy = true;
+        const tick = performance.now();
+        void fetch(`${base}/health`)
+          .then((response) => response.arrayBuffer())
+          .then(() => healthLatencies.push(performance.now() - tick))
+          .catch(() => undefined)
+          .finally(() => {
+            healthPollBusy = false;
+          });
+      }, 200);
+    }
     const start = performance.now();
     const until = start + seconds * 1000;
     await Promise.all(
@@ -61,6 +80,7 @@ async function runScenario(
         }
       }),
     );
+    if (healthPoll) clearInterval(healthPoll);
     const elapsedMs = performance.now() - start;
     loop.disable();
     latencies.sort((a, b) => a - b);
@@ -76,6 +96,15 @@ async function runScenario(
       eventLoopLagMs: loop.mean / 1e6,
       rss: memory.rss,
       heapUsed: memory.heapUsed,
+      ...(healthLatencies.length
+        ? {
+            healthP95Ms: percentile(
+              healthLatencies.sort((a, b) => a - b),
+              0.95,
+            ),
+            healthP99Ms: percentile(healthLatencies, 0.99),
+          }
+        : {}),
     });
   }
   results[name] = repeats;
@@ -120,7 +149,7 @@ try {
   const plans: Record<string, unknown> = {};
   for (const [name, query] of Object.entries({
     S1: "SELECT id,status,created_at FROM bookings WHERE status='confirmed' ORDER BY created_at,id LIMIT 100",
-    S2: "SELECT id FROM bookings WHERE venue_id='00000000-0000-4000-8000-000000000001' AND status='confirmed' LIMIT 1",
+    S2: "SELECT b.id FROM bookings b JOIN events e ON e.id=b.event_id WHERE b.venue_id='00000000-0000-4000-8000-000000000001' AND b.status='confirmed' AND e.start_time < TIMESTAMPTZ '2025-01-01 10:00:00+00' AND e.end_time > TIMESTAMPTZ '2025-01-01 09:00:00+00' LIMIT 1",
     S3: 'SELECT v.id,count(b.id),sum(b.total_cents) FROM venues v LEFT JOIN bookings b ON b.venue_id=v.id GROUP BY v.id',
   })) {
     plans[name] = (
@@ -143,6 +172,11 @@ try {
       },
     ]),
   );
+  const serverMetrics = await (
+    await fetch(`${base}/internal/perf`)
+  )
+    .json()
+    .catch(() => null);
   const metrics = {
     generatedAt: new Date().toISOString(),
     mode,
@@ -150,6 +184,7 @@ try {
     commitSha: version.commitSha ?? 'unknown',
     node: process.version,
     database: (await sql`SELECT version() AS version`)[0]?.version,
+    serverTelemetry: serverMetrics,
     scenarios: stats,
     explainAnalyzeBuffers: plans,
   };
@@ -167,12 +202,15 @@ try {
     '',
     '## Scenario metrics',
     '',
-    '| Scenario | p50 ms | p95 ms | p99 ms | RPS min / median / max | Errors |',
-    '|---|---:|---:|---:|---:|---:|',
+    '| Scenario | p50 ms | p95 ms | p99 ms | RPS min / median / max | Health p95 ms | Errors |',
+    '|---|---:|---:|---:|---:|---:|---:|',
     ...Object.entries(results).map(([name, samples]) => {
       const sorted = (key: keyof Sample) =>
         samples.map((s) => s[key] as number).sort((a, b) => a - b);
-      return `| ${name} | ${percentile(sorted('p50'), 0.5).toFixed(2)} | ${percentile(sorted('p95'), 0.5).toFixed(2)} | ${percentile(sorted('p99'), 0.5).toFixed(2)} | ${Math.min(...samples.map((s) => s.rps)).toFixed(2)} / ${percentile(sorted('rps'), 0.5).toFixed(2)} / ${Math.max(...samples.map((s) => s.rps)).toFixed(2)} | ${samples.reduce((n, s) => n + s.errors, 0)} |`;
+      return `| ${name} | ${percentile(sorted('p50'), 0.5).toFixed(2)} | ${percentile(sorted('p95'), 0.5).toFixed(2)} | ${percentile(sorted('p99'), 0.5).toFixed(2)} | ${Math.min(...samples.map((s) => s.rps)).toFixed(2)} / ${percentile(sorted('rps'), 0.5).toFixed(2)} / ${Math.max(...samples.map((s) => s.rps)).toFixed(2)} | ${percentile(
+        samples.map((s) => s.healthP95Ms ?? 0).sort((a, b) => a - b),
+        0.5,
+      ).toFixed(2)} | ${samples.reduce((n, s) => n + s.errors, 0)} |`;
     }),
     '',
     '## EXPLAIN (ANALYZE, BUFFERS)',
@@ -184,8 +222,38 @@ try {
     ]),
     '',
     'CPU vs pool wait: request-level CPU and pool acquisition timing are not available in the current postgres.js instrumentation.',
+    `Server request telemetry and RAM: ${JSON.stringify(serverMetrics)}`,
   ];
   await writeFile(`perf-results/${output}-report.md`, report.join('\n'));
+  if (output === 'optimized') {
+    const baseline = JSON.parse(
+      await readFile('perf-results/baseline-metrics.json', 'utf8'),
+    ) as typeof metrics;
+    const median = (values: number[]) =>
+      percentile(
+        [...values].sort((a, b) => a - b),
+        0.5,
+      );
+    const comparison = [
+      `# Baseline vs Optimized`,
+      '',
+      `Baseline SHA: ${baseline.commitSha}; optimized SHA: ${metrics.commitSha}`,
+      '',
+      '| Scenario | Metric | Baseline | Optimized |',
+      '|---|---|---:|---:|',
+      ...Object.keys(results).flatMap((name) => {
+        const before = baseline.scenarios[name]?.repeats ?? [];
+        const after = results[name] ?? [];
+        return ['p50', 'p95', 'p99', 'rps'].map(
+          (metric) =>
+            `| ${name} | ${metric} | ${median(before.map((item) => item[metric as keyof Sample] as number)).toFixed(2)} | ${median(after.map((item) => item[metric as keyof Sample] as number)).toFixed(2)} |`,
+        );
+      }),
+      '',
+      'EXPLAIN (ANALYZE, BUFFERS) details are recorded in baseline-report.md and optimized-report.md.',
+    ];
+    await writeFile('perf-results/comparison.md', comparison.join('\n'));
+  }
   console.log(
     `Wrote perf-results/${output}-report.md and ${output}-metrics.json`,
   );

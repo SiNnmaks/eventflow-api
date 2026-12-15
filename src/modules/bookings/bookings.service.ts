@@ -1,4 +1,6 @@
 import { AppError } from '../../shared/errors/app-error.js';
+import { BookingDomainException } from '@eventflow/booking-engine';
+import type { BookingEngine } from '@eventflow/booking-engine';
 import type {
   IdempotencyRepository,
   IdempotencyWrite,
@@ -9,11 +11,6 @@ import type { ServicesRepository } from '../services/index.js';
 import type { VenueRepository } from '../venues/index.js';
 import type { BookingsRepository } from './index.js';
 import type { Booking, CreateBookingInput } from './bookings.types.js';
-import {
-  calculateBookingPrice,
-  calculateDurationHours,
-  isVenueAvailable,
-} from './booking-pricing.js';
 
 export interface IdempotentResult<T> {
   statusCode: number;
@@ -29,7 +26,10 @@ export interface BookingDependencies {
 }
 
 export class BookingsService {
-  constructor(private readonly dependencies: BookingDependencies) {}
+  constructor(
+    private readonly dependencies: BookingDependencies,
+    private readonly engine: BookingEngine,
+  ) {}
 
   private async replay<T>(
     key: string | undefined,
@@ -63,80 +63,18 @@ export class BookingsService {
     input: CreateBookingInput,
     idempotencyKey?: string,
   ): Promise<IdempotentResult<Booking>> {
-    const endpoint = 'POST /api/v1/bookings';
-    const requestBody = input;
-    const previous = await this.replay<Booking>(
-      idempotencyKey,
-      endpoint,
-      requestBody,
-    );
-    if (previous) return previous;
-
-    const [event, venue] = await Promise.all([
-      this.dependencies.events.findById(input.eventId),
-      this.dependencies.venues.findById(input.venueId),
-    ]);
-    if (!event) throw AppError.notFound(`Event ${input.eventId} was not found`);
-    if (event.status === 'cancelled' || event.status === 'completed') {
-      throw AppError.unprocessable(
-        `Cannot book an event in ${event.status} state`,
-        'INVALID_STATE_TRANSITION',
-      );
-    }
-    if (!venue) throw AppError.notFound(`Venue ${input.venueId} was not found`);
-    if (!venue.isActive) {
-      throw AppError.unprocessable('Venue is not active', 'VENUE_INACTIVE');
-    }
-    if (
-      !isVenueAvailable(event.expectedGuests, venue.capacity, venue.isActive)
-    ) {
-      throw AppError.unprocessable(
-        'Expected guests exceed venue capacity',
-        'CAPACITY_EXCEEDED',
-      );
-    }
-
-    const uniqueServiceIds = [...new Set(input.serviceIds)];
-    const services =
-      await this.dependencies.services.findByIds(uniqueServiceIds);
-    if (services.length !== uniqueServiceIds.length) {
-      const foundIds = new Set(services.map((service) => service.id));
-      const missingId = uniqueServiceIds.find((id) => !foundIds.has(id));
-      throw AppError.notFound(`Service ${missingId ?? ''} was not found`);
-    }
-
-    let durationHours: number;
     try {
-      durationHours = calculateDurationHours(event.startTime, event.endTime);
-    } catch {
-      throw AppError.unprocessable(
-        'Event endTime must be later than startTime',
-        'INVALID_TIME_RANGE',
-      );
+      return await this.engine.create(input, idempotencyKey);
+    } catch (error) {
+      if (error instanceof BookingDomainException) {
+        if (error.statusCode === 404)
+          throw AppError.notFound(error.message, error.code);
+        if (error.statusCode === 409)
+          throw AppError.conflict(error.message, error.code);
+        throw AppError.unprocessable(error.message, error.code);
+      }
+      throw error;
     }
-    const pricing = calculateBookingPrice({
-      venueHourlyRateCents: venue.hourlyRateCents,
-      durationHours,
-      services,
-    });
-    const booking = await this.dependencies.bookings.create(
-      {
-        eventId: event.id,
-        venueId: venue.id,
-        status: 'pending',
-        venueRateSnapshotCents: venue.hourlyRateCents,
-        discountPercent: pricing.discountPercent,
-        totalCents: pricing.totalCents,
-        services: pricing.uniqueServices.map((service) => ({
-          serviceId: service.id,
-          unitPriceSnapshotCents: service.priceCents,
-          pricingTypeSnapshot: service.priceType,
-        })),
-      },
-      this.idempotencyWrite(idempotencyKey, endpoint, requestBody, 201),
-    );
-
-    return { statusCode: 201, body: booking };
   }
 
   async confirm(
@@ -218,7 +156,10 @@ export class BookingsService {
     return cancelled;
   }
 
-  list() {
-    return this.dependencies.bookings.list();
+  list(filter?: {
+    status?: import('./bookings.types.js').Booking['status'];
+    limit?: number;
+  }) {
+    return this.dependencies.bookings.list(filter);
   }
 }
