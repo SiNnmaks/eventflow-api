@@ -2,6 +2,7 @@ services:
   - type: web
     name: eventflow-api
     runtime: docker
+    plan: free
     dockerfilePath: ./Dockerfile
     healthCheckPath: /health
     autoDeploy: true
@@ -16,7 +17,9 @@ services:
         fromDatabase:
           name: eventflow-db
           property: connectionString
+
 databases:
   - name: eventflow-db
+    plan: free
     databaseName: eventflow
     user: eventflow
