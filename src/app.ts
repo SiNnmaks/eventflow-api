@@ -206,8 +206,34 @@ export async function buildApp(
     }),
   );
 
-  const loadedModules = await loadModules(app);
-  app.get('/health', async () => ({ status: 'ok', modules: loadedModules }));
+  await loadModules(app);
+  app.get('/version', async () => ({
+    service: 'eventflow-api',
+    version: config.APP_VERSION,
+    commitSha: config.APP_COMMIT_SHA,
+    environment: config.NODE_ENV,
+  }));
+  app.get('/health', async (_request, reply) => {
+    const uptimeSec = Math.floor(process.uptime());
+    if (config.STORAGE_MODE === 'memory') {
+      return { status: 'ok', db: { reachable: true, latencyMs: 0 }, uptimeSec };
+    }
+    const started = Date.now();
+    try {
+      await container.sql!`SELECT now()`;
+      return {
+        status: 'ok',
+        db: { reachable: true, latencyMs: Date.now() - started },
+        uptimeSec,
+      };
+    } catch {
+      return reply.status(503).send({
+        status: 'degraded',
+        db: { reachable: false, latencyMs: null },
+        uptimeSec,
+      });
+    }
+  });
 
   return app;
 }

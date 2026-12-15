@@ -1,0 +1,36 @@
+name: Render staging CD
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  deploy-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Render deploy hook
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -n "$RENDER_DEPLOY_HOOK_URL" ]; then
+            curl -fsS -X POST "$RENDER_DEPLOY_HOOK_URL"
+          else
+            echo 'Using Render native Git auto-deploy'
+          fi
+      - name: Verify staging health and deployed revision
+        if: ${{ vars.STAGING_BASE_URL != '' }}
+        env:
+          STAGING_BASE_URL: ${{ vars.STAGING_BASE_URL }}
+        run: |
+          for attempt in $(seq 1 30); do
+            if curl -fsS "$STAGING_BASE_URL/health" >/dev/null; then break; fi
+            [ "$attempt" -lt 30 ] || exit 1
+            sleep 10
+          done
+          for attempt in $(seq 1 30); do
+            version=$(curl -fsS "$STAGING_BASE_URL/version") || version=''
+            sha=$(printf '%s' "$version" | jq -r '.commitSha // empty')
+            [ "$sha" = "$GITHUB_SHA" ] && exit 0
+            [ "$attempt" -lt 30 ] || { echo "Expected $GITHUB_SHA, got $sha"; exit 1; }
+            sleep 10
+          done

@@ -14,6 +14,7 @@ import { buildApp } from '../../src/app.js';
 import type { AppConfig } from '../../src/shared/config/env.js';
 
 const databaseUrl =
+  process.env.DATABASE_URL ??
   'postgres://eventflow:eventflow@localhost:5439/eventflow_test';
 const userId = '7b9e7d1c-c67b-4ab1-8c01-34d54c5c04c2';
 const sql = postgres(databaseUrl, { max: 1 });
@@ -24,6 +25,8 @@ const config: AppConfig = {
   LOG_LEVEL: 'silent',
   STORAGE_MODE: 'postgres',
   DATABASE_URL: databaseUrl,
+  APP_VERSION: '1.0.0',
+  APP_COMMIT_SHA: 'unknown',
 };
 
 describe('EventFlow HTTP E2E', () => {
@@ -32,15 +35,20 @@ describe('EventFlow HTTP E2E', () => {
 
   beforeAll(async () => {
     const migration = await readFile(
-      new URL('../../migrations/001_init.sql', import.meta.url),
+      new URL(
+        '../../migrations/structural/001_init_tables.sql',
+        import.meta.url,
+      ),
       'utf8',
     );
     for (const statement of migration
       .split(';')
       .map((part) => part.trim())
-      .filter(Boolean)) {
+      .filter(Boolean))
       await sql.unsafe(statement);
-    }
+    await sql.unsafe(
+      'CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_bookings_venue_status ON bookings (venue_id, status)',
+    );
   });
 
   beforeEach(async () => {
@@ -58,6 +66,14 @@ describe('EventFlow HTTP E2E', () => {
   });
 
   it('runs the complete booking flow over HTTP and persists each state', async () => {
+    const version = await fetch(`${baseUrl}/version`);
+    expect(version.status).toBe(200);
+    expect(await version.json()).toMatchObject({
+      service: 'eventflow-api',
+      version: '1.0.0',
+    });
+    const health = await fetch(`${baseUrl}/health`);
+    expect(health.status).toBe(200);
     const headers = { 'x-user-id': userId };
     const request = async (path: string, init: RequestInit = {}) =>
       fetch(`${baseUrl}${path}`, {

@@ -6,7 +6,6 @@ CREATE TABLE IF NOT EXISTS venues (
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-
 CREATE TABLE IF NOT EXISTS services (
   id UUID PRIMARY KEY,
   name TEXT NOT NULL CHECK (length(name) > 0),
@@ -15,7 +14,6 @@ CREATE TABLE IF NOT EXISTS services (
   price_cents INTEGER NOT NULL CHECK (price_cents >= 0),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-
 CREATE TABLE IF NOT EXISTS events (
   id UUID PRIMARY KEY,
   organizer_id UUID NOT NULL,
@@ -28,7 +26,6 @@ CREATE TABLE IF NOT EXISTS events (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT events_time_range CHECK (end_time > start_time)
 );
-
 CREATE TABLE IF NOT EXISTS bookings (
   id UUID PRIMARY KEY,
   event_id UUID NOT NULL REFERENCES events(id),
@@ -39,10 +36,6 @@ CREATE TABLE IF NOT EXISTS bookings (
   total_cents INTEGER NOT NULL CHECK (total_cents >= 0),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-
-CREATE INDEX IF NOT EXISTS idx_bookings_venue_status
-  ON bookings (venue_id, status);
-
 CREATE TABLE IF NOT EXISTS booking_services (
   booking_id UUID NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
   service_id UUID NOT NULL REFERENCES services(id),
@@ -50,7 +43,6 @@ CREATE TABLE IF NOT EXISTS booking_services (
   pricing_type_snapshot TEXT NOT NULL CHECK (pricing_type_snapshot IN ('fixed', 'hourly')),
   PRIMARY KEY (booking_id, service_id)
 );
-
 CREATE TABLE IF NOT EXISTS idempotency_keys (
   idempotency_key TEXT NOT NULL,
   endpoint TEXT NOT NULL,

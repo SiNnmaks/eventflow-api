@@ -5,6 +5,8 @@ export interface AppConfig {
   LOG_LEVEL: string;
   STORAGE_MODE: 'memory' | 'postgres';
   DATABASE_URL: string;
+  APP_VERSION: string;
+  APP_COMMIT_SHA: string;
 }
 
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppConfig {
@@ -26,5 +28,8 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppConfig {
     DATABASE_URL:
       source.DATABASE_URL ??
       'postgres://eventflow:eventflow@localhost:5439/eventflow',
+    APP_VERSION: source.APP_VERSION ?? '1.0.0',
+    APP_COMMIT_SHA:
+      source.APP_COMMIT_SHA || source.RENDER_GIT_COMMIT || 'unknown',
   };
 }

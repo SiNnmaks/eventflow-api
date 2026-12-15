@@ -23,6 +23,9 @@
     "test:mutation": "stryker run",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm run test:unit && npm run build",
     "db:migrate": "tsx src/shared/db/migrate.ts",
+    "db:migrate:structural": "tsx src/shared/db/migrate.ts --structural",
+    "db:migrate:indexes": "tsx src/shared/db/migrate.ts --indexes",
+    "db:seed": "tsx scripts/seed.ts",
     "hooks:install": "husky",
     "prepare": "husky"
   },
