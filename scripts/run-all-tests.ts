@@ -16,8 +16,7 @@ function run(command: string, args: string[], env = process.env): void {
 
 function databaseUrl(database: string): string {
   const url = new URL(
-    process.env.DATABASE_URL ??
-      'postgres://eventflow:eventflow@localhost:5439/eventflow',
+    'postgres://eventflow:eventflow@localhost:5439/eventflow',
   );
   url.pathname = `/${database}`;
   return url.toString();
@@ -53,21 +52,25 @@ for (const database of ['eventflow', 'eventflow_test']) {
 }
 
 for (const directory of ['unit', 'integration', 'e2e']) {
-  run(
-    process.execPath,
-    [
-      'node_modules/vitest/vitest.mjs',
-      'run',
-      ...(directory === 'unit' ? [] : ['--no-file-parallelism']),
-      `tests/${directory}`,
-    ],
-    directory === 'unit'
-      ? process.env
-      : {
-          ...process.env,
-          DATABASE_URL: databaseUrl('eventflow_test'),
-        },
-  );
+  const targets =
+    directory === 'integration'
+      ? [
+          'tests/integration/postgres-repositories.test.ts',
+          'tests/integration/postgres-flows.test.ts',
+        ]
+      : [`tests/${directory}`];
+  for (const target of targets) {
+    run(
+      process.execPath,
+      ['node_modules/vitest/vitest.mjs', 'run', target],
+      directory === 'unit'
+        ? process.env
+        : {
+            ...process.env,
+            DATABASE_URL: databaseUrl('eventflow_test'),
+          },
+    );
+  }
 }
 run(process.execPath, [
   'node_modules/vitest/vitest.mjs',

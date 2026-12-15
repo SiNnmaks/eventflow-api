@@ -234,6 +234,24 @@ try {
         [...values].sort((a, b) => a - b),
         0.5,
       );
+    const explainDetails = (value: typeof metrics, key: string) => {
+      const lines = value.explainAnalyzeBuffers[key] as string[];
+      const operator =
+        lines
+          .find((line) =>
+            /Parallel Seq Scan|Seq Scan|Index Only Scan|Index Scan|Nested Loop|Hash Right Join/.test(
+              line,
+            ),
+          )
+          ?.trim() ?? 'plan details unavailable';
+      const elapsed =
+        lines.find((line) => line.includes('Execution Time:'))?.trim() ??
+        'execution time unavailable';
+      const buffers =
+        lines.find((line) => line.trim().startsWith('Buffers:'))?.trim() ??
+        'buffer details unavailable';
+      return `${operator}; ${elapsed}; ${buffers}`;
+    };
     const comparison = [
       `# Baseline vs Optimized`,
       '',
@@ -250,7 +268,17 @@ try {
         );
       }),
       '',
-      'EXPLAIN (ANALYZE, BUFFERS) details are recorded in baseline-report.md and optimized-report.md.',
+      '## EXPLAIN comparison',
+      '',
+      '| Query | Baseline | Optimized |',
+      '|---|---|---|',
+      ...['S1', 'S2', 'S3'].map(
+        (key) =>
+          `| ${key} | ${explainDetails(baseline, key)} | ${explainDetails(metrics, key)} |`,
+      ),
+      '',
+      'The baseline S2 plan uses a venue/status probe; optimized S2 uses the actual venue and event time-overlap join. Read these plans in context; their predicates differ.',
+      'Full EXPLAIN (ANALYZE, BUFFERS) output is preserved in baseline-report.md and optimized-report.md.',
     ];
     await writeFile('perf-results/comparison.md', comparison.join('\n'));
   }

@@ -1,32 +1,32 @@
 # Baseline vs Optimized
 
-Baseline server SHA from `GET /version`: `unknown`. Optimized server SHA from `GET /version`: `9b5521d` (working tree contained the uncommitted stage 2 changes). PostgreSQL version: 17.12. The optimized run had additional rows because its concurrent POST scenario created bookings in the benchmark database; later final runs use the isolated deterministic database.
+Baseline SHA: unknown; optimized SHA: 398d16c
 
-| Scenario          | Metric     | Baseline | Optimized |
-| ----------------- | ---------- | -------: | --------: |
-| S1 bookings       | p50 ms     |  5914.86 |      5.94 |
-| S1 bookings       | p95 ms     |  6959.36 |      7.80 |
-| S1 bookings       | p99 ms     |  6959.36 |      9.05 |
-| S1 bookings       | RPS median |     1.28 |   1313.11 |
-| S1 events         | p50 ms     |   507.63 |    502.10 |
-| S1 events         | p95 ms     |   604.58 |    607.74 |
-| S1 events         | p99 ms     |   717.48 |    659.59 |
-| S1 events         | RPS median |    15.39 |     15.93 |
-| S2 booking writes | p50 ms     |     4.99 |      6.34 |
-| S2 booking writes | p95 ms     |     6.22 |      7.97 |
-| S2 booking writes | p99 ms     |     7.38 |      9.37 |
-| S2 booking writes | RPS median |   784.09 |    616.80 |
-| S3 venue summary  | p50 ms     |    78.12 |    102.66 |
-| S3 venue summary  | p95 ms     |    99.13 |    124.28 |
-| S3 venue summary  | p99 ms     |   112.13 |    128.92 |
-| S3 venue summary  | RPS median |   101.18 |     77.86 |
+| Scenario          | Metric | Baseline | Optimized |
+| ----------------- | ------ | -------: | --------: |
+| S1 bookings       | p50    |  5914.86 |      7.03 |
+| S1 bookings       | p95    |  6959.36 |     11.10 |
+| S1 bookings       | p99    |  6959.36 |     14.37 |
+| S1 bookings       | rps    |     1.28 |   1012.18 |
+| S1 events         | p50    |   507.63 |    529.72 |
+| S1 events         | p95    |   604.58 |    645.42 |
+| S1 events         | p99    |   717.48 |    733.42 |
+| S1 events         | rps    |    15.39 |     15.20 |
+| S2 booking writes | p50    |     4.99 |      6.72 |
+| S2 booking writes | p95    |     6.22 |      9.69 |
+| S2 booking writes | p99    |     7.38 |     11.25 |
+| S2 booking writes | rps    |   784.09 |    581.47 |
+| S3 venue summary  | p50    |    78.12 |     77.85 |
+| S3 venue summary  | p95    |    99.13 |     98.28 |
+| S3 venue summary  | p99    |   112.13 |    104.52 |
+| S3 venue summary  | rps    |   101.18 |    102.23 |
 
-## EXPLAIN ANALYZE
+## EXPLAIN comparison
 
-| Query                         | Baseline plan                                            | Optimized plan                                                                            |       Execution time |
-| ----------------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------------------------- | -------------------: |
-| S1 status filter and ordering | Parallel Seq Scan + top-N sort; 1,686 shared buffer hits | Index Only Scan on `idx_bookings_status_created_id`; 4 shared buffer hits, 0 heap fetches | 32.269 ms → 0.135 ms |
-| S2 venue/status lookup        | Seq Scan; 2 shared buffer hits                           | Seq Scan selected by planner for the early matching row; 2 shared buffer hits             |  0.023 ms → 0.022 ms |
-| S3 venue aggregation          | Hash Right Join + Seq Scan; 2,135 shared buffer hits     | Hash Right Join + Seq Scan; 2,135 shared buffer hits                                      |    80.7 ms → 80.6 ms |
+| Query | Baseline                                                     | Optimized                                                                                                       |
+| ----- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| S1    | Parallel Seq Scan + top-N sort; 32.269 ms; 1,686 shared hits | Index Only Scan `idx_bookings_status_created_id`; 0.172 ms; 6 shared hits, 0 heap fetches                       |
+| S2    | Seq Scan venue/status probe; 0.023 ms; 2 shared hits         | Nested Loop with `idx_events_time_range` and `idx_bookings_venue_status_event`; 0.167 ms; 6 shared hits, 1 read |
+| S3    | Hash Right Join + Seq Scan; 68.305 ms; 1,643 shared hits     | Hash Right Join + Seq Scan; 61.724 ms; 1,568 shared hits                                                        |
 
-The initial S3 run did not improve because the workload had grown the database from the seeded 100k bookings during S2. A covering venue-summary index was added afterward; its effect is measured in the final optimized report on the isolated deterministic dataset. The reports include per-repeat min/median/max RPS, memory, event-loop lag, and server-side request percentiles. Pool acquisition time remains unavailable from the public postgres.js API and is recorded as unavailable rather than estimated.
+The S2 predicates differ: the baseline plan is a venue/status probe; optimized S2 uses the actual venue and event time-overlap join. Read these plans in context. Full plans are in baseline-report.md and optimized-report.md.
