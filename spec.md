@@ -1,53 +1,31 @@
-# EventFlow API — Специфікація Завдання 4 (CI/CD, міграції без простою та Staging)
+# EventFlow API — Специфікація Завдання 5 (Перформанс і винесення бібліотеки з DI)
 
-## 1. Перевірки в CI та політика мерджу
-- **Захист гілки `main` (Branch Protection Policy):**
-  - Прямий `push` у `main` заблокований; усі зміни потрапляють у `main` виключно через **Pull Request**.
-  - Мердж заблокований, доки не пройдуть усі обов'язкові статус-чеки GitHub Actions (`Require status checks to pass before merging`):
-    1. **`commitlint`:** перевірка всіх комітів у PR на відповідність стандарту Conventional Commits (`feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert`).
-    2. **`quality-and-build`:** форматування (`npm run format:check`), статичний аналіз (`npm run lint`), перевірка типів (`npm run typecheck`) та компіляція (`npm run build`).
-    3. **`tests`:** прогін усіх трьох рівнів тестів (`test:unit`, `test:integration`, `test:e2e`) проти сервіс-контейнера `postgres:17` у GitHub Actions із накатом міграцій.
-- **Межі доступу CI/CD (Zero-Trust Security):**
-  - CI-раннер **не має** мережевого доступу або облікових даних до баз даних `staging` чи `production`.
-  - GitHub Actions **не використовує SSH** для підключення до хостів `staging`/`production` чи перезапуску контейнерів.
+## 1. Мета та межі обсягу (Scope)
+- **Мета:** локалізувати вузькі місця (CPU, очікування пулу БД, плани запитів PostgreSQL) на реально запущеному `eventflow-api`, оптимізувати їх і винести найвразливіший модуль (`bookings`) в окрему типізовану бібліотеку `packages/booking-engine` із Dependency Injection.
+- **Out of Scope:** фронтенд-аудит (Lighthouse / PageSpeed / web-vitals) не виконується, оскільки проєкт є headless REST API без користувацького інтерфейсу.
 
-## 2. Ціль CD, Blue-Green розгортання та міграції без простою
-- **Ціль CD (Staging):** при злитті PR (або `push`) у гілку `main` автоматично запускається CD-конвеєр (GitHub Actions CD + автодеплой Render Web Service), який збирає Docker-образ і розгортає нову версію на публічному HTTPS-домені staging.
-- **Blue-Green / Zero-Downtime перемикання:**
-  - Новий контейнер піднімається паралельно зі старим, виконує вбудовані міграції при старті, і платформа перемикає зовнішній HTTPS-трафік на новий інстанс **лише після** успішної відповіді `200 OK` від `GET /health`. До цього моменту трафік обслуговує попередня версія.
-- **Міграції без простою (3 ізольовані фази):**
-  1. **Структурні міграції (`migrations/structural/*.sql`):** атомарні DDL-зміни схеми (таблиці, колонки, обмеження) виконуються в транзакції з таблицею обліку `schema_migrations`.
-  2. **Міграції індексів (`migrations/indexes/*.sql`):** важкі індекси створюються за допомогою `CREATE INDEX CONCURRENTLY IF NOT EXISTS` **поза транзакцією**, щоб не блокувати операції читання/запису на живій БД та не викликати цикл падінь по таймауту.
-  3. **Початкове наповнення (`scripts/seed.ts`, `npm run db:seed`):** повністю відокремлено від раннера міграцій і ніколи не викликається автоматично під час старту контейнера.
-  - Обидва кроки міграцій (`structural` → `indexes`) упаковані в Docker-образ і запускаються однаковим entrypoint-скриптом як на `staging`, так і на `production`.
+## 2. Тестовий датасет і сценарії навантаження
+- **Генерація даних (`npm run db:seed:perf`):** ідемпотентне наповнення PostgreSQL 17 до **10 000** подій (`events`), **100 000** бронювань (`bookings`) та відповідних `venues`, `services`, `booking_services` із запуском `ANALYZE` після вставки.
+- **Сценарії навантаження (3 повтори по 10–15 с кожен; метрики `p50`, `p95`, `p99`, `RPS`, розкид `min / median / max`):**
+  1. **`S1` (Read/List):** запити `GET /api/v1/bookings?venueId=...&status=...&limit=20` та `GET /api/v1/events?venueId=...&from=...` — перевірка використання індексів та відсутності `Seq Scan` / повільного `OFFSET`.
+  2. **`S2` (Write/Contention):** конкурентне створення бронювань `POST /api/v1/bookings` (транзакції з `FOR UPDATE`, перевірка перетину часових слотів, знижка 10% для ≥3 унікальних послуг, `Idempotency-Key`) при обмеженому пулі БД (`DB_POOL_MAX=10`) + фонові опитування `GET /health` для контролю голодування пулу (resource starvation).
+  3. **`S3` (Analytics/Aggregation):** агрегація статистики завантаженості локацій та виручки (`GET /api/v1/analytics/venues-summary`) — виявлення дорогих групувань/сортувань або навантаження на Event Loop.
 
-## 3. Публічні ендпойнти спостережуваності (`/version` та `/health`)
-Обидва маршрути не вимагають заголовка `x-user-id`:
-- **`GET /version` (`200 OK`):**
-  ```json
-  {
-    "service": "eventflow-api",
-    "version": "1.0.0",
-    "commitSha": "a1b2c3d...",
-    "environment": "staging"
-  }
-  Значення commitSha зчитується зі змінних середовища APP_COMMIT_SHA або RENDER_GIT_COMMIT (fallback: 'unknown').
+## 3. Профайлінг, аналіз БД та відтворюваність (`make load` / `make profile`)
+- **Серверні метрики:** розклад часу запиту (`CPU` проти очікування вільного з'єднання в пулі БД), затримка Event Loop (`monitorEventLoopDelay()`), споживання пам'яті (`rss`, `heapUsed` до/після прогону) та CPU-профіль (`node --cpu-prof`).
+- **Аналіз PostgreSQL:** зняття `EXPLAIN (ANALYZE, BUFFERS)` для гарячих запитів `S1–S3` до оптимізації (baseline) та після додавання цільових індексів / рефакторингу запитів.
+- **Відтворювані цілі:**
+  - `make load` (`npm run load`): перевіряє `/health`, фіксує `commitSha` з `GET /version`, виконує серію прогонів `S1–S3` (3 повтори) і формує зведений Markdown/JSON-звіт у `perf-results/`.
+  - `make profile` (`npm run profile`): запускає сервер під `node --cpu-prof`, проганяє навантаження та зберігає звіт гарячих функцій V8 і пам'яті в `perf-results/`.
 
-GET /health (200 OK або 503 Service Unavailable):
+## 4. Винесення бібліотеки `packages/booking-engine` з DI
+- **Структура пакета:** окремий workspace-модуль `packages/booking-engine` (`package.json`, `tsconfig.json`, публічний контракт у `src/index.ts`, власні unit-тести).
+- **Чистий DI та ізоляція:**
+  - Залежності (порти репозиторію/транзакцій, перевірка ідемпотентності, годинник, генератор UUID, логер) передаються виключно через конструктори/фабрики типізованих інтерфейсів.
+  - Заборонено будь-які імпорти `fastify`, `postgres` або файлів із `src/` основного застосунку всередині `packages/booking-engine`.
+  - Композиція реалізацій виконується у `src/shared/di/container.ts`.
 
-Виконує легкий запит SELECT now() через пул PostgreSQL (у режимі postgres) із вимірюванням латентності latencyMs.
-
-При успіху повертає 200 OK: { "status": "ok", "db": { "reachable": true, "latencyMs": 2 }, "uptimeSec": 15 }.
-
-При недоступності БД повертає 503 Service Unavailable: { "status": "degraded", "db": { "reachable": false, "latencyMs": null }, "uptimeSec": 15 }.
-
-4. Критерії прийняття (Acceptance Criteria)
-Конфігурація GitHub Actions CI (.github/workflows/ci.yml) виконує commitlint, quality-and-build та tests без секретів staging/prod і без SSH.
-
-Захист гілки main увімкнено; проведено аудит із навмисним порушенням у PR, яке заблокувало мердж.
-
-Міграції розділено на migrations/structural/, migrations/indexes/ (CONCURRENTLY) та scripts/seed.ts; Dockerfile запускає міграції при старті контейнера.
-
-Публічні ендпойнти GET /version та GET /health працюють і покриті тестами.
-
-Авто-деплой на Render розгорнув актуальний коміт із main, GET <STAGING_URL>/version повертає SHA задеплоєного коміту; результати зафіксовані у DEFENSE-task4.md.
+## 5. Критерії прийняття (Acceptance Criteria)
+1. Знято baseline-заміри (`S1–S3`, 3 повтори) та плани `EXPLAIN (ANALYZE, BUFFERS)` на датасеті 100k `bookings` / 10k `events`.
+2. Знайдені боттлнеки усунуто (індекси в `migrations/indexes/`, оптимізація запитів/пулу), повторний прогін `make load` підтверджує покращення `p95`/`p99` і RPS.
+3. Модуль бронювань винесено в `packages/booking-engine` із типізованим контрактом та DI; усі unit/integration/e2e тести, `npm run check`, `make load` і `make profile` виконуються успішно з фіксацією SHA з `/version`.
