@@ -7,6 +7,7 @@ const processEnv = {
   ...process.env,
   STORAGE_MODE: process.env.STORAGE_MODE ?? 'postgres',
   PORT: process.env.PORT ?? '3000',
+  CPU_PROFILE_SHUTDOWN: '1',
 };
 const server = spawn(
   process.execPath,

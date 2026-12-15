@@ -16,6 +16,7 @@ if (env.STORAGE_MODE === 'postgres' && app.container.sql) {
 
 const shutdown = async () => {
   await app.close();
+  if (process.env.CPU_PROFILE_SHUTDOWN === '1') process.exit(0);
 };
 process.once('SIGINT', () => void shutdown());
 process.once('SIGTERM', () => void shutdown());
