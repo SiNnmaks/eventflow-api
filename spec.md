@@ -1,31 +1,53 @@
-# EventFlow API — Специфікація Завдання 3 (Тестування і верифікація)
+# EventFlow API — Специфікація Завдання 4 (CI/CD, міграції без простою та Staging)
 
-## 1. Мета та принципи верифікації
-Забезпечити доведену перевірку бізнес-поведінки **EventFlow API** на трьох динамічних рівнях (Unit, Інтеграційний, E2E) та перевірку якості самих тестів через мутаційне тестування (**Stryker**)[cite: 99, 106].
-- **Покриття (Coverage):** використовується `@vitest/coverage-v8` з фокусом на покритті **гілок (`branches`)** критичної логіки; жорсткий поріг `100%` у конфігурації свідомо не встановлюється (щоб уникнути закону Гудхарта та тестів заради рядків)[cite: 106].
-- **Заборона тестового коду в продакшні:** у `src/` не створюються класи чи гілки «лише для тестів»; доменні функції проєктуються чистими (детермінованими), з передачею часу `now` параметром[cite: 103, 104].
+## 1. Перевірки в CI та політика мерджу
+- **Захист гілки `main` (Branch Protection Policy):**
+  - Прямий `push` у `main` заблокований; усі зміни потрапляють у `main` виключно через **Pull Request**.
+  - Мердж заблокований, доки не пройдуть усі обов'язкові статус-чеки GitHub Actions (`Require status checks to pass before merging`):
+    1. **`commitlint`:** перевірка всіх комітів у PR на відповідність стандарту Conventional Commits (`feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert`).
+    2. **`quality-and-build`:** форматування (`npm run format:check`), статичний аналіз (`npm run lint`), перевірка типів (`npm run typecheck`) та компіляція (`npm run build`).
+    3. **`tests`:** прогін усіх трьох рівнів тестів (`test:unit`, `test:integration`, `test:e2e`) проти сервіс-контейнера `postgres:17` у GitHub Actions із накатом міграцій.
+- **Межі доступу CI/CD (Zero-Trust Security):**
+  - CI-раннер **не має** мережевого доступу або облікових даних до баз даних `staging` чи `production`.
+  - GitHub Actions **не використовує SSH** для підключення до хостів `staging`/`production` чи перезапуску контейнерів.
 
-## 2. Операційне розділення рівнів тестів (за точкою входу та метою)
+## 2. Ціль CD, Blue-Green розгортання та міграції без простою
+- **Ціль CD (Staging):** при злитті PR (або `push`) у гілку `main` автоматично запускається CD-конвеєр (GitHub Actions CD + автодеплой Render Web Service), який збирає Docker-образ і розгортає нову версію на публічному HTTPS-домені staging.
+- **Blue-Green / Zero-Downtime перемикання:**
+  - Новий контейнер піднімається паралельно зі старим, виконує вбудовані міграції при старті, і платформа перемикає зовнішній HTTPS-трафік на новий інстанс **лише після** успішної відповіді `200 OK` від `GET /health`. До цього моменту трафік обслуговує попередня версія.
+- **Міграції без простою (3 ізольовані фази):**
+  1. **Структурні міграції (`migrations/structural/*.sql`):** атомарні DDL-зміни схеми (таблиці, колонки, обмеження) виконуються в транзакції з таблицею обліку `schema_migrations`.
+  2. **Міграції індексів (`migrations/indexes/*.sql`):** важкі індекси створюються за допомогою `CREATE INDEX CONCURRENTLY IF NOT EXISTS` **поза транзакцією**, щоб не блокувати операції читання/запису на живій БД та не викликати цикл падінь по таймауту.
+  3. **Початкове наповнення (`scripts/seed.ts`, `npm run db:seed`):** повністю відокремлено від раннера міграцій і ніколи не викликається автоматично під час старту контейнера.
+  - Обидва кроки міграцій (`structural` → `indexes`) упаковані в Docker-образ і запускаються однаковим entrypoint-скриптом як на `staging`, так і на `production`.
 
-| Рівень | Розташування | Точка входу | Реальні залежності | Що доводить |
-| :--- | :--- | :--- | :--- | :--- |
-| **Unit** | `tests/unit/*.test.ts` | Чисті функції (`booking-pricing.ts`, `event-status.ts`) | Немає (герметично: без мережі, БД, `Date.now()`, фреймворків моків)[cite: 104] | Усі гілки та граничні умови розрахунку кошторису, знижки 10%, місткості, валідації інтервалів і переходів статусів подій. |
-| **Інтеграційний** | `tests/integration/*.test.ts` | Внутрішній API: репозиторії (`Postgres*Repository`) + DB-утиліти | PostgreSQL 17 у Docker (`localhost:5439`, реальні міграції з `migrations/`) | Коректність SQL-запитів, блокування `FOR UPDATE`, ретраї транзакцій, конкурентна ідемпотентність, відсутність N+1 (`<= 3` запити) та відсутність протікання даних між тестами (`TRUNCATE ... CASCADE`)[cite: 104, 109]. |
-| **E2E** | `tests/e2e/*.test.ts` | Зовнішній інтерфейс: реальний HTTP-сервер (`app.listen({ port: 0 })`) + `fetch` | Повний стек: Fastify HTTP + заголовки `x-user-id` / `Idempotency-Key` + PostgreSQL 17 | Повні сценарії користувача від HTTP-запиту до перевірки фактичного запису в таблицях БД (`venues`, `services`, `events`, `bookings`, `booking_services`, `idempotency_keys`), каскадне скасування та обробка помилок (`400`, `409`, `422`, `503`)[cite: 105, 114]. |
+## 3. Публічні ендпойнти спостережуваності (`/version` та `/health`)
+Обидва маршрути не вимагають заголовка `x-user-id`:
+- **`GET /version` (`200 OK`):**
+  ```json
+  {
+    "service": "eventflow-api",
+    "version": "1.0.0",
+    "commitSha": "a1b2c3d...",
+    "environment": "staging"
+  }
+  Значення commitSha зчитується зі змінних середовища APP_COMMIT_SHA або RENDER_GIT_COMMIT (fallback: 'unknown').
 
-## 3. Одна команда запуску та ізоляція даних
-- **`make test` (`npm test`):**
-  1. Автоматично піднімає інфраструктуру (`docker compose up -d`).
-  2. Очікує готовності PostgreSQL 17 на порту `5439` (цикл перевірки `SELECT 1`).
-  3. Застосовує актуальні міграції (`migrations/*.sql`) до основної (`eventflow`) та тестової (`eventflow_test`) баз даних.
-  4. Запускає послідовно всі три рівні тестів (`unit` → `integration` → `e2e`) без паралельних перегонів за спільну БД (`fileParallelism: false` для DB-рівнів) та з очищенням `TRUNCATE ... CASCADE` перед кожним тестом.
-  5. Гарантовано проходить **двічі поспіль** (`make test && make test`) без залишкового стану[cite: 108, 109].
-- **`make mutation` (`npm run test:mutation`):**
-  - Запускає **Stryker** (`@stryker-mutator/core` + `@stryker-mutator/vitest-runner`, `coverageAnalysis: 'perTest'`) для цільових доменних модулів: `src/modules/bookings/booking-pricing.ts` та `src/modules/events/event-status.ts`[cite: 107, 108].
-  - Зберігає звіт мутацій (JSON + HTML + консольний підсумок) для класифікації вижилих мутантів (`реальна прогалина`, `еквівалентний`, `прийнятний`)[cite: 107, 108].
+GET /health (200 OK або 503 Service Unavailable):
 
-## 4. Критерії прийняття (Acceptance Criteria)
-1. Чисті доменні модулі `booking-pricing.ts` та `event-status.ts` виділені, використовуються сервісами та повністю покриті гілками в `tests/unit/*.test.ts`[cite: 106, 108].
-2. Реалізовано всі три рівні тестів (`tests/unit`, `tests/integration`, `tests/e2e`); усі перевірки проходять за однією командою `make test` двічі поспіль[cite: 108, 109].
-3. `make mutation` відтворювано запускає Stryker і формує звіт по мутантах[cite: 107, 108].
-4. Вижилі мутанти класифіковані, знайдено та підсилено топ-3 слабких «зелених» тести, результати зафіксовані у `DEFENSE-task3.md` (із посиланням у `README.md`)[cite: 107, 108].
+Виконує легкий запит SELECT now() через пул PostgreSQL (у режимі postgres) із вимірюванням латентності latencyMs.
+
+При успіху повертає 200 OK: { "status": "ok", "db": { "reachable": true, "latencyMs": 2 }, "uptimeSec": 15 }.
+
+При недоступності БД повертає 503 Service Unavailable: { "status": "degraded", "db": { "reachable": false, "latencyMs": null }, "uptimeSec": 15 }.
+
+4. Критерії прийняття (Acceptance Criteria)
+Конфігурація GitHub Actions CI (.github/workflows/ci.yml) виконує commitlint, quality-and-build та tests без секретів staging/prod і без SSH.
+
+Захист гілки main увімкнено; проведено аудит із навмисним порушенням у PR, яке заблокувало мердж.
+
+Міграції розділено на migrations/structural/, migrations/indexes/ (CONCURRENTLY) та scripts/seed.ts; Dockerfile запускає міграції при старті контейнера.
+
+Публічні ендпойнти GET /version та GET /health працюють і покриті тестами.
+
+Авто-деплой на Render розгорнув актуальний коміт із main, GET <STAGING_URL>/version повертає SHA задеплоєного коміту; результати зафіксовані у DEFENSE-task4.md.
