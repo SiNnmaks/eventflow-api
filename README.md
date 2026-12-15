@@ -82,3 +82,22 @@ Configuration is read from `NODE_ENV`, `HOST`, `PORT`, `LOG_LEVEL`,
 - [DEFENSE.md](./DEFENSE.md) — Завдання 1 (Постановка задачі та архітектура)
 - [DEFENSE-task2.md](./DEFENSE-task2.md) — Завдання 2 (Прототип → PostgreSQL)
 - [DEFENSE-task3.md](./DEFENSE-task3.md) — Завдання 3 (Тестування і верифікація)
+  Markdown
+
+## CI/CD та Staging-середовище (Завдання 4)
+
+- **Публічний Staging URL:** `https://eventflow-api-pg17.onrender.com`
+- **Технічні ендпойнти моніторингу (без `x-user-id`):**
+  - `GET /health` — перевірка життєздатності сервісу та доступності PostgreSQL (`200 OK` або `503 Service Unavailable`).
+  - `GET /version` — повертає назву сервісу, версію пакета, `commitSha` задеплоєної ревізії та `environment`.
+- **Локальний запуск у Docker:**
+  ```bash
+  docker build -t eventflow-api .
+  docker run --rm -p 3000:3000 -e STORAGE_MODE=memory eventflow-api
+  ```
+
+Міграції та наповнення БД:
+
+npm run db:migrate — застосування SQL-міграцій (migrations/structural, migrations/indexes).
+
+npm run db:seed — наповнення БД початковими довідковими даними (запускається окремо від міграцій).
