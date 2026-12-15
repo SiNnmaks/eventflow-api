@@ -28,5 +28,5 @@ _Розглянуті альтернативи:_ (а) логічні папки 
 
 **5. Здача:**
 
-- **(а) Посилання на GitHub PR:** `https://github.com/SiNnmaks/eventflow-api/pull/5`
+- **(а) Посилання на GitHub PR:** `https://github.com/SiNnmaks/eventflow-api/pull/7`
 - **(б) DEFENSE:** `DEFENSE-task5.md` у корені репозиторію та заповнений шаблон у Google Classroom.
